@@ -5,6 +5,7 @@ import { chromium } from "playwright-core";
 
 const site = process.env.TEST_WEB_URL || "http://localhost:5173";
 const api = process.env.TEST_API_URL || "http://localhost:8080";
+const forceRelay = process.env.TEST_FORCE_RELAY === "1";
 async function request(path, token, body) {
   const response = await fetch(api + "/api/v1/" + path, {
     method: body ? "POST" : "GET",
@@ -29,9 +30,22 @@ const browser = await chromium.launch({
 async function join(member) {
   const page = await browser.newPage();
   await page.addInitScript(
-    ({ member, api }) => {
+    ({ member, api, forceRelay }) => {
       localStorage.setItem("api-origin", api);
       sessionStorage.setItem("member", JSON.stringify(member));
+      if (forceRelay) {
+        const Peer = window.RTCPeerConnection;
+        window.testConnections = [];
+        window.RTCPeerConnection = class extends Peer {
+          constructor(config) {
+            super({ ...config, iceTransportPolicy: "relay" });
+            window.testConnections.push(this);
+          }
+          setConfiguration(config) {
+            super.setConfiguration({ ...config, iceTransportPolicy: "relay" });
+          }
+        };
+      }
       const capture = navigator.mediaDevices.getUserMedia.bind(
         navigator.mediaDevices,
       );
@@ -42,7 +56,7 @@ async function join(member) {
         return stream;
       };
     },
-    { member, api },
+    { member, api, forceRelay },
   );
   await page.goto(site);
   return page;
@@ -99,6 +113,36 @@ try {
   await button(sender, "开启摄像头").click();
   await watching(host);
   await watching(audience);
+  if (forceRelay) {
+    for (const page of [host, sender, audience]) {
+      const routes = await page.evaluate(async () => {
+        const routes = [];
+        for (const pc of window.testConnections) {
+          const report = await pc.getStats();
+          for (const transport of report.values()) {
+            if (
+              transport.type !== "transport" ||
+              !transport.selectedCandidatePairId
+            )
+              continue;
+            const pair = report.get(transport.selectedCandidatePairId);
+            const local = report.get(pair.localCandidateId);
+            routes.push({
+              type: local.candidateType,
+              protocol: local.relayProtocol,
+              bytes: pair.bytesReceived + pair.bytesSent,
+            });
+          }
+        }
+        return routes;
+      });
+      assert.ok(
+        routes.length && routes.every((r) => r.type === "relay" && r.bytes > 0),
+        JSON.stringify(routes),
+      );
+      console.log("Selected TURN routes", routes);
+    }
+  }
   await button(host, "暂停接收画面").click();
   await host.waitForFunction(() => !document.querySelector(".camera-tile"));
   await hearing(host, 1);

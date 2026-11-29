@@ -2,5 +2,5 @@
 builder = "DOCKERFILE"
 
 [deploy]
-startCommand = "./yueying"
+startCommand = "./start-room.sh"
 healthcheckPath = "/health"

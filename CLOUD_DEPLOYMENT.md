@@ -91,6 +91,16 @@ keys:
 
 正式部署端口及 TURN 配置参见 [LiveKit 部署文档](https://docs.livekit.io/home/self-hosting/deployment/)。
 
+### Railway 单实例公网内测
+
+在现有房间服务设置 `PORT=8080`，网站域名的目标端口也设为 8080。添加目标为 3478 的 TCP Proxy 并重新部署。启动脚本从 Railway 注入的域名和外部端口配置 TURN，将 Go、LiveKit 1.13.11 和 coturn 作为同一实例启动。健康检查仍请求网站的 `/health`。已有独立 LiveKit 配置的环境继续使用指定的服务。
+
+公网浏览器通过房间服务的 HTTPS/WebSocket 鉴权，通过 TURN/TCP 传输加密的 WebRTC 媒体。TURN 使用限时凭据，只允许向本容器的媒体地址中继。LiveKit 的管理与信令端口绑定回环。签名和 TURN 密钥每次启动时生成，重启后的浏览器经房间服务重新加入。这个部署依赖 Railway 分配的公网 TCP 端口，仅允许 443 出站的客户网络需要另配 TURN/TLS。公网验收应检查音频实际播放、远端视频解码和已选 ICE 候选对。
+
+如需回到 WebSocket 语音，移除 3478 的 TCP Proxy 并重新部署，保留网站的 `PORT=8080`。
+
 ### 三人通话回归
 
 启动一次性测试数据库、启用 SFU 的 Go 服务和前端后，在有 Chrome 的开发机上进入 `web`，执行 `npm ci` 和 `npm run test:call`。测试默认访问本机 5173 端口的前端、8080 端口的后端，可用 `TEST_WEB_URL`、`TEST_API_URL` 指定测试地址。脚本会创建一个访客房间，以三个独立浏览器会话验证收发语音、打开摄像头、取消订阅、房主撤权和设备释放。生产构建如已指定 `VITE_API_URL`，其值需与测试后端一致。
+
+设置 `TEST_FORCE_RELAY=1` 可让三个浏览器会话都强制使用 TURN，并检查每条已选 ICE 连接的中继类型和实际收发字节。
