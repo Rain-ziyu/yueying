@@ -95,6 +95,8 @@ keys:
 
 在现有房间服务设置 `PORT=8080`，网站域名的目标端口也设为 8080。添加目标为 3478 的 TCP Proxy 并重新部署。启动脚本从 Railway 注入的域名和外部端口配置 TURN，将 Go、LiveKit 1.13.11 和 coturn 作为同一实例启动。健康检查仍请求网站的 `/health`。已有独立 LiveKit 配置的环境继续使用指定的服务。
 
+如果 Railway 的 Custom Start Command 已设为 `./yueying`，请改为 `./start-room.sh`。部署详情的 Start command 应显示新入口。
+
 公网浏览器通过房间服务的 HTTPS/WebSocket 鉴权，通过 TURN/TCP 传输加密的 WebRTC 媒体。TURN 使用限时凭据，只允许向本容器的媒体地址中继。LiveKit 的管理与信令端口绑定回环。签名和 TURN 密钥每次启动时生成，重启后的浏览器经房间服务重新加入。这个部署依赖 Railway 分配的公网 TCP 端口，仅允许 443 出站的客户网络需要另配 TURN/TLS。公网验收应检查音频实际播放、远端视频解码和已选 ICE 候选对。
 
 如需回到 WebSocket 语音，移除 3478 的 TCP Proxy 并重新部署，保留网站的 `PORT=8080`。

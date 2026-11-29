@@ -158,6 +158,36 @@ try {
   await released(host, "audio");
   await button(host, "开启麦克风").click();
   await hearing(audience, 2);
+  const { self: third } = await request("room", listener.token);
+  for (const action of ["chat", "camera"]) {
+    await request("room/permission", owner.token, {
+      id: third.id,
+      action,
+      allow: true,
+    });
+  }
+  await Promise.all(
+    [host, audience].map((p) => button(p, "开启摄像头").click()),
+  );
+  for (const page of [host, sender, audience]) {
+    await hearing(page, 2);
+    await page.waitForFunction(() => {
+      const remoteTiles = Array.from(
+        document.querySelectorAll(".camera-tile"),
+      ).filter((tile) => !tile.textContent.includes(" · 我"));
+      return (
+        remoteTiles.length === 2 &&
+        remoteTiles.every(
+          (tile) =>
+            tile.querySelector("video")?.getVideoPlaybackQuality()
+              .totalVideoFrames > 0,
+        )
+      );
+    });
+  }
+  await Promise.all(
+    [host, audience].map((p) => button(p, "关闭摄像头").click()),
+  );
   await grant("camera", false);
   await released(sender, "video");
   await host.waitForFunction(() => !document.querySelector(".camera-tile"));
