@@ -24,6 +24,7 @@ import (
 var schema string
 
 type app struct {
+	media             *mediaService
 	qualityWake       chan struct{}
 	db                *pgxpool.Pool
 	stores            map[string]storage
@@ -150,6 +151,7 @@ func (a *app) routes() http.Handler {
 	r.Post("/api/v1/assets/{id}/transcode", a.wrap(true, a.queueTranscode))
 	r.Get("/api/v1/assets", a.wrap(true, a.list))
 	r.Get("/api/v1/assets/{id}/play", a.wrap(true, a.play))
+	r.Get("/api/v1/media/{identity}/*", a.mediaSignal)
 	r.Get("/api/v1/live", a.live)
 	return r
 }
@@ -292,6 +294,10 @@ func main() {
 		log.Fatal(e)
 	}
 	a := &app{db: db, stores: stores, primary: os.Getenv("DEFAULT_STORE"), fallback: os.Getenv("LEGACY_STORE"), origins: map[string]bool{}, rooms: map[string]*liveRoom{}}
+	a.media, e = mediaFromEnv()
+	if e != nil {
+		log.Fatal(e)
+	}
 	if stores[a.primary] == nil {
 		log.Fatal("invalid DEFAULT_STORE")
 	}

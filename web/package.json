@@ -9,19 +9,22 @@
     "android": "npm run build && cap sync android",
     "ios": "npm run build && cap sync ios",
     "desktop": "tauri build",
-    "harmony": "npm run build && node scripts/harmony.mjs"
+    "harmony": "npm run build && node scripts/harmony.mjs",
+    "test:call": "node scripts/test-room-call.mjs"
   },
   "dependencies": {
     "@capacitor/android": "7.4.3",
     "@capacitor/core": "7.4.3",
     "@capacitor/ios": "7.4.3",
     "@lucide/vue": "^1.81.0",
+    "livekit-client": "2.25.0",
     "vue": "3.5.22"
   },
   "devDependencies": {
     "@capacitor/cli": "7.4.3",
     "@tauri-apps/cli": "2.9.4",
     "@vitejs/plugin-vue": "6.0.1",
+    "playwright-core": "1.65.1",
     "prettier": "^3.6.2",
     "typescript": "5.9.3",
     "vite": "7.1.12",

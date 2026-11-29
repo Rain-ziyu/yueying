@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-var capabilities = map[string]bool{"play": true, "pause": true, "forward": true, "back": true, "chat": true, "upload": true, "select": true, "rate": true}
+var capabilities = map[string]bool{"play": true, "pause": true, "forward": true, "back": true, "chat": true, "camera": true, "upload": true, "select": true, "rate": true}
 
 type access struct {
 	ID          string          `json:"id"`
@@ -159,6 +159,9 @@ func (a *app) permission(w http.ResponseWriter, r *http.Request, u identity) err
 		for client := range lr.clients {
 			if client.member.ID == p.ID {
 				client.member.Permissions = perms
+				if client.media != nil && (p.Action == "chat" || p.Action == "camera") {
+					client.media.syncAccess(client.member.access)
+				}
 				client.send(map[string]any{"type": "access", "self": client.member.access})
 			}
 		}

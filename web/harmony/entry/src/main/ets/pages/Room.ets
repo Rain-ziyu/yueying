@@ -1,4 +1,4 @@
-import { abilityAccessCtrl, common } from '@kit.AbilityKit';
+import { abilityAccessCtrl, common, Permissions } from '@kit.AbilityKit';
 import { webview } from '@kit.ArkWeb';
 @Entry
 @Component
@@ -13,17 +13,21 @@ struct Room {
           const request = event.request;
           const origin = request.getOrigin();
           const audio = ProtectedResourceType.AUDIO_CAPTURE;
+          const video = ProtectedResourceType.VIDEO_CAPTURE;
+          const resources = request.getAccessibleResource().filter((r: string) => r === audio || r === video);
           if ((!origin.startsWith('resource://') && !origin.startsWith('file://')) ||
-              !request.getAccessibleResource().includes(audio)) {
+              resources.length === 0) {
             request.deny();
             return;
           }
           try {
             const context = getContext(this) as common.UIAbilityContext;
+            const permissions: Permissions[] = resources.map((r: string) => r === audio ? 'ohos.permission.MICROPHONE' : 'ohos.permission.CAMERA');
             const result = await abilityAccessCtrl.createAtManager()
-              .requestPermissionsFromUser(context, ['ohos.permission.MICROPHONE']);
-            if (result.authResults[0] === 0) {
-              request.grant([audio]);
+              .requestPermissionsFromUser(context, permissions);
+            const granted = resources.filter((r: string, i: number) => result.authResults[i] === 0);
+            if (granted.length > 0) {
+              request.grant(granted);
               return;
             }
           } catch {

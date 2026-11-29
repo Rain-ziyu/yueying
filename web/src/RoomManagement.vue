@@ -4,6 +4,7 @@ import { SlidersHorizontal, Users, X } from "@lucide/vue";
 import { api, type Member } from "./api";
 import { labels, type Ability, type Access, type RoomInfo } from "./rooms";
 const props = defineProps<{
+  cameraAvailable: boolean;
   member: Member;
   info: RoomInfo;
   focus: string;
@@ -137,7 +138,7 @@ async function change(p: Person, action: Ability) {
             :key="p.id"
             class="grants"
           >
-            <label v-for="(label, key) in labels" :key="key" class="option"
+            <label v-for="(label, key) in labels" v-show="key !== 'camera' || cameraAvailable" :key="key" class="option"
               ><input
                 type="checkbox"
                 :checked="!!p.permissions[key]"

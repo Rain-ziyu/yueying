@@ -39,6 +39,7 @@ type participant struct {
 }
 
 type peer struct {
+	media      *mediaSession
 	ws         *websocket.Conn
 	out        chan any
 	done       chan struct{}
@@ -118,6 +119,7 @@ func (a *app) live(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadDeadline(time.Now().Add(8 * time.Second))
 	var auth struct {
 		Token      string
+		RTC        bool
 		Voice      bool
 		Presence   bool
 		BufferSync bool
@@ -132,7 +134,7 @@ func (a *app) live(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	room := u.room
-	p := &peer{voice: auth.Voice, bufferSync: auth.BufferSync, subscribed: auth.Presence, credential: credential, ws: ws, out: make(chan any, 32), done: make(chan struct{})}
+	p := &peer{voice: auth.Voice && a.media == nil, bufferSync: auth.BufferSync, subscribed: auth.Presence, credential: credential, ws: ws, out: make(chan any, 32), done: make(chan struct{})}
 	defer close(p.done)
 	go p.writeLoop()
 	a.mu.Lock()
@@ -156,6 +158,12 @@ func (a *app) live(w http.ResponseWriter, r *http.Request) {
 		if p.subscribed {
 			p.send(map[string]any{"type": "access", "self": u.access})
 		}
+		if a.media != nil && auth.RTC {
+			p.media = a.media.open(room, u.name)
+			p.send(map[string]string{"type": "mediaSession", "identity": p.media.id, "ticket": p.media.ticket})
+		} else if a.media != nil && auth.Voice {
+			p.send(map[string]string{"type": "error", "message": "请更新客户端以使用房间通话"})
+		}
 		if p.voice {
 			p.send(map[string]any{"type": "voiceAvailable"})
 		}
@@ -169,6 +177,9 @@ func (a *app) live(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		a.mu.Lock()
 		lr.Lock()
+		if p.media != nil {
+			p.media.close()
+		}
 		delete(lr.clients, p)
 		if lr.pending != nil {
 			delete(lr.pending, p)
@@ -218,6 +229,11 @@ func (a *app) live(w http.ResponseWriter, r *http.Request) {
 		}
 		lr.Lock()
 		switch m.Type {
+		case "mediaReady":
+			if p.media != nil {
+				p.media.ready = true
+				p.media.syncAccess(p.member.access)
+			}
 		case "ready":
 			if m.State.Version == lr.state.Version && lr.pending[p] {
 				delete(lr.pending, p)

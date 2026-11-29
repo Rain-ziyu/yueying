@@ -19,6 +19,7 @@ import {
 } from "@lucide/vue";
 import { api, endpoint, constrainedNetwork, upload, type Member, type UploadPhase } from "./api";
 import { useRoomVoice } from "./voice";
+import RoomCall from "./RoomCall.vue";
 import AccountMenu from "./AccountMenu.vue";
 import { session, accountApi, accountJoin } from "./account";
 import { forget } from "./rooms";
@@ -47,6 +48,10 @@ const can = (ability: Ability) =>
   !!info.value &&
   (info.value.self.role !== "member" || !!info.value.self.permissions[ability]);
 const voiceAvailable = ref(false);
+const mediaMode = ref(false), mediaTicket = ref(""), mediaIdentity = ref("");
+function mediaReady() {
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "mediaReady" }));
+}
 const { mic, speaker, needsGesture, hint, pending, toggleMic, toggleSpeaker, resumeAudio, receive, disconnectVoice, resetVoice } =
   useRoomVoice((frame) => {
     if (socket?.readyState === WebSocket.OPEN && socket.bufferedAmount < 8192)
@@ -421,6 +426,7 @@ function connect() {
     ws.send(
       JSON.stringify({
         token: member.value?.token,
+        rtc: true,
         voice: typeof AudioContext !== "undefined",
         presence: true,
         bufferSync: true,
@@ -430,7 +436,12 @@ function connect() {
   ws.onmessage = async (event) => {
     if (socket !== ws) return;
     const m = JSON.parse(event.data);
-    if (m.type === "voiceAvailable") voiceAvailable.value = true;
+    if (m.type === "mediaSession") {
+      mediaMode.value = true;
+      mediaIdentity.value = m.identity;
+      mediaTicket.value = m.ticket;
+    }
+    if (m.type === "voiceAvailable") { mediaMode.value = false; voiceAvailable.value = true; }
     if (m.type === "voice") { receive(m.from, m.text); return; }
     if (
       m.type === "pong" &&
@@ -531,6 +542,7 @@ function connect() {
     clearTimeout(watchdog);
     if (socket !== ws) return;
     voiceAvailable.value = false;
+    mediaTicket.value = "";
     disconnectVoice();
     connected.value = false;
     pendingNames.value = [];
@@ -902,6 +914,8 @@ function leave() {
   opening = "";
   playAttempt = undefined;
   voiceAvailable.value = false;
+  mediaTicket.value = "";
+  mediaMode.value = false;
   resetVoice();
   const old = socket;
   socket = undefined;
@@ -1055,10 +1069,19 @@ onUnmounted(() => {
         </div>
       </div>
     </div>
+    <RoomCall
+      v-if="mediaMode"
+      :identity="mediaIdentity"
+      :ticket="mediaTicket"
+      :mic-allowed="can('chat')"
+      :camera-allowed="can('camera')"
+      @ready="mediaReady"
+    />
     <RoomManagement
       v-if="manage && info?.self.role === 'owner'"
       :member="member"
       :info="info"
+      :camera-available="mediaMode"
       :focus="focusMember"
       :online="members.map((m) => m.id)"
       @update="reloadInfo().catch(fail)"
