@@ -1,391 +1,498 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from "vue";
-import { api, endpoint, configureEndpoint, upload, type Member } from "./api";
-type State = {
-  asset: string;
-  position: number;
-  rate: number;
-  playing: boolean;
-  version: number;
-  at: number;
-};
-const serverUrl = ref(endpoint),
-  configurable = !import.meta.env.VITE_API_URL;
-const member = ref<Member | null>(null),
-  name = ref(""),
-  invite = ref(new URLSearchParams(location.search).get("room") || "");
-const assets = ref<
-    { id: string; name: string; transcode: string; detail: string }[]
-  >([]),
-  video = ref<HTMLVideoElement>(),
-  stage = ref<HTMLElement>(),
-  msg = ref(""),
-  text = ref(""),
-  status = ref(""),
-  busy = ref(false),
-  connected = ref(false),
-  position = ref(0),
-  duration = ref(0),
-  wide = ref(false);
-const transcodeLabels: Record<string, string> = {
-  queued: "转码排队中",
-  reserved: "待提交",
-  processing: "正在转码",
-  ready: "兼容版本就绪",
-  failed: "转码失败",
-};
-const state = ref<State>({
-    asset: "",
-    position: 0,
-    rate: 1,
-    playing: false,
-    version: 0,
-    at: 0,
-  }),
-  chats = ref<{ id: number; line: number; text: string }[]>([]);
-let socket: WebSocket | undefined,
-  retry = 0,
-  renew = 0,
-  tick = 0,
-  offset = 0,
-  loaded = "",
-  seq = 0,
-  request = 0;
-function fail(e: unknown) {
-  msg.value = e instanceof Error ? e.message : String(e);
-}
-async function join(create: boolean) {
+import { computed, onMounted, ref, watch } from "vue";
+import { api, endpoint, configureEndpoint, type Member } from "./api";
+import WatchRoom from "./WatchRoom.vue";
+import DialogPanel from "./DialogPanel.vue";
+
+type Card = { invite: string; title: string; creator: string };
+type Recent = Pick<Member, "invite" | "title" | "owner">;
+function read<T>(store: Storage, key: string, fallback: T): T {
   try {
-    configureEndpoint(serverUrl.value);
-    const m = await api<Member>(create ? "rooms" : "join", null, {
-      name: name.value.trim(),
-      invite: invite.value.trim(),
-    });
-    sessionStorage.setItem("member", JSON.stringify(m));
-    enter(m);
-  } catch (e) {
-    fail(e);
+    return JSON.parse(store.getItem(key) || "null") ?? fallback;
+  } catch {
+    return fallback;
   }
 }
-function enter(m: Member) {
-  member.value = m;
-  msg.value = "";
-  connect();
-  refresh().catch(fail);
-}
-async function refresh() {
-  assets.value = await api("assets", member.value);
-}
-function connect() {
-  if (!member.value) return;
-  const ws = new WebSocket(endpoint.replace(/^http/, "ws") + "/api/v1/live");
-  socket = ws;
-  ws.onopen = () => {
-    ws.send(JSON.stringify({ token: member.value?.token }));
-  };
-  ws.onmessage = async (event) => {
-    const m = JSON.parse(event.data);
-    if (m.type === "state") {
-      connected.value = true;
-      offset = m.now - Date.now();
-      state.value = m.state;
-      await align().catch(fail);
-    }
-    if (m.type === "chat") {
-      const id = ++seq;
-      chats.value.push({ id, line: id % 5, text: m.name + " · " + m.text });
-      setTimeout(
-        () => (chats.value = chats.value.filter((v) => v.id !== id)),
-        7500,
-      );
-    }
-  };
-  ws.onclose = () => {
-    if (socket !== ws) return;
-    connected.value = false;
-    retry = window.setTimeout(connect, 1800);
-  };
-}
-function target() {
-  const s = state.value;
-  return (
-    s.position +
-    (s.playing ? (Math.max(0, Date.now() + offset - s.at) / 1000) * s.rate : 0)
+const initialInvite = new URL(location.href).searchParams.get("room") || "";
+const code = ref(initialInvite),
+  nick = ref(localStorage.getItem("nickname") || "");
+const title = ref(""),
+  listed = ref(false),
+  mode = ref<"home" | "mine" | "public">("home");
+const modal = ref<"join" | "create" | "settings" | null>(null),
+  preview = ref<Card>();
+const active = ref<Member | null>(null),
+  busy = ref(false),
+  error = ref(""),
+  codeError = ref("");
+const search = ref(""),
+  rooms = ref<Card[]>([]),
+  listing = ref(false),
+  directoryError = ref("");
+const service = ref(endpoint),
+  serverInput = ref(endpoint),
+  configurable = !import.meta.env.VITE_API_URL;
+const recent = ref<Recent[]>([]),
+  dark = ref(
+    read(
+      localStorage,
+      "dark",
+      matchMedia("(prefers-color-scheme: dark)").matches,
+    ),
   );
-}
-async function source(id: string) {
-  const nonce = ++request;
-  const result = await api<{ url: string; ttl: number }>(
-    "assets/" + id + "/play",
-    member.value,
-  );
-  if (nonce !== request || id !== state.value.asset) return;
-  const v = video.value;
-  if (!v) return;
-  loaded = id;
-  v.src = result.url;
-  clearTimeout(renew);
-  renew = window.setTimeout(
-    () => source(id).catch(fail),
-    (result.ttl - 60) * 1000,
-  );
-}
-async function align() {
-  const v = video.value,
-    s = state.value;
-  if (!v || !s.asset) return;
-  if (loaded !== s.asset) {
-    await source(s.asset);
-    return;
-  }
-  if (v.readyState < 1) return;
-  const t = Math.min(
-    target(),
-    Number.isFinite(v.duration) ? v.duration : Infinity,
-  );
-  if (Math.abs(v.currentTime - t) > 0.45) v.currentTime = t;
-  v.playbackRate = s.rate;
-  if (s.playing && v.paused && !v.ended) {
+const theme = ref(
+  localStorage.getItem("theme") === "letter" ? "letter" : "phase",
+);
+const draftNick = ref(""),
+  draftTheme = ref(theme.value);
+const key = (kind: string) => kind + ":" + service.value;
+function cleanCode(raw: string) {
+  let value = raw.trim();
+  if (/^https?:\/\//i.test(value)) {
     try {
-      await v.play();
+      value = new URL(value).searchParams.get("room") || "";
     } catch {
-      status.value = "点按播放器启用声音与播放";
+      return "";
     }
-  } else if (!s.playing && !v.paused) v.pause();
+  }
+  return value.normalize("NFKC").replace(/[\s-]/g, "").toLowerCase();
 }
-function control(p: Partial<State>) {
-  if (!connected.value) return;
-  socket?.send(
-    JSON.stringify({
-      type: "control",
-      state: { ...state.value, position: target(), ...p },
-    }),
-  );
-}
-function toggle() {
-  if (state.value.playing && video.value?.paused) {
-    video.value.play().catch(fail);
+const cleaned = computed(() => cleanCode(code.value));
+function formatCode(event: Event) {
+  if (event instanceof InputEvent && event.isComposing) return;
+  const input = event.target as HTMLInputElement;
+  const value = input.value,
+    raw = cleanCode(value);
+  codeError.value = "";
+  if (!/^[0-9a-f]{0,16}$/.test(raw) || (value && !raw)) {
+    code.value = value;
+    codeError.value = "请输入 16 位十六进制房间码，或粘贴邀请链接";
     return;
   }
-  control({
-    playing: !state.value.playing,
-    ...(video.value?.ended ? { position: 0 } : {}),
-  });
+  const cursor = cleanCode(
+    value.slice(0, input.selectionStart ?? value.length),
+  ).length;
+  const grouped = raw.match(/.{1,4}/g)?.join(" ") || "";
+  code.value = grouped;
+  input.value = grouped;
+  const pos = /^https?:/i.test(value)
+    ? grouped.length
+    : cursor + Math.max(0, Math.floor((cursor - 1) / 4));
+  input.setSelectionRange(pos, pos);
 }
-async function select(e: Event) {
-  const input = e.target as HTMLInputElement,
-    file = input.files?.[0];
-  if (!file || !member.value) return;
+function pasteInvite(event: ClipboardEvent) {
+  const pasted = cleanCode(event.clipboardData?.getData("text/plain") || "");
+  if (!/^[0-9a-f]{16}$/.test(pasted)) return;
+  event.preventDefault();
+  code.value = pasted.match(/.{4}/g)!.join(" ");
+  codeError.value = "";
+}
+const sessions = () =>
+  read<Record<string, Member>>(sessionStorage, key("sessions"), {});
+function enter(m: Member) {
+  recent.value = [
+    { invite: m.invite, title: m.title || "观影房间", owner: m.owner },
+    ...recent.value.filter((r) => r.invite !== m.invite),
+  ].slice(0, 30);
+  localStorage.setItem(key("recent"), JSON.stringify(recent.value));
+  sessionStorage.setItem(
+    key("sessions"),
+    JSON.stringify({ ...sessions(), [m.invite]: m }),
+  );
+  sessionStorage.setItem(key("active"), JSON.stringify(m));
+  localStorage.setItem("nickname", m.name);
+  nick.value = m.name;
+  active.value = m;
+  modal.value = null;
+  error.value = "";
+  codeError.value = "";
+}
+function leave(expired = false) {
+  if (expired && active.value) {
+    const saved = sessions();
+    delete saved[active.value.invite];
+    sessionStorage.setItem(key("sessions"), JSON.stringify(saved));
+  }
+  sessionStorage.removeItem(key("active"));
+  active.value = null;
+  mode.value = "home";
+  const url = new URL(location.href);
+  url.searchParams.delete("room");
+  history.replaceState(null, "", url);
+  if (expired) codeError.value = "会话已失效，请重新加入房间";
+}
+function close() {
+  if (!busy.value) {
+    modal.value = null;
+    error.value = "";
+  }
+}
+async function lookup(invite = cleaned.value) {
+  if (busy.value) return;
+  if (!/^[0-9a-f]{16}$/.test(invite)) {
+    codeError.value = "请输入 16 位十六进制房间码，或粘贴邀请链接";
+    return;
+  }
+  code.value = invite.match(/.{4}/g)!.join(" ");
+  codeError.value = "";
+  error.value = "";
+  const saved = sessions()[invite];
+  if (saved) {
+    enter(saved);
+    return;
+  }
   busy.value = true;
   try {
-    const id = await upload(
-      file,
-      member.value,
-      (n) => (status.value = "正在上传 " + n + "%"),
-    );
-    await refresh();
-    control({ asset: id, position: 0, playing: false });
-    status.value = "上传完成";
+    preview.value = await api<Card>("rooms/" + invite);
+    modal.value = "join";
   } catch (e) {
-    fail(e);
+    codeError.value = message(e);
   } finally {
     busy.value = false;
-    input.value = "";
   }
 }
-async function transcode(id: string) {
+function message(e: unknown) {
+  return e instanceof TypeError
+    ? "无法连接服务，请检查网络和连接设置"
+    : e instanceof Error
+      ? e.message
+      : String(e);
+}
+async function submit() {
+  if (busy.value || !nick.value.trim()) return;
+  const create = modal.value === "create";
+  busy.value = true;
+  error.value = "";
   try {
-    await api("assets/" + id + "/transcode", member.value, {});
-    await refresh();
-    status.value = "已请求兼容播放版本";
+    enter(
+      await api<Member>(create ? "rooms" : "join", null, {
+        name: nick.value.trim(),
+        title: title.value.trim(),
+        listed: listed.value,
+        invite: create ? "" : preview.value?.invite,
+      }),
+    );
   } catch (e) {
-    fail(e);
+    error.value = message(e);
+  } finally {
+    busy.value = false;
   }
 }
-function chat() {
-  if (text.value.trim() && connected.value) {
-    socket?.send(JSON.stringify({ type: "chat", text: text.value.trim() }));
-    text.value = "";
-  }
+function create() {
+  title.value = "";
+  listed.value = false;
+  error.value = "";
+  modal.value = "create";
 }
-function leave() {
-  clearTimeout(retry);
-  clearTimeout(renew);
-  const old = socket;
-  socket = undefined;
-  old?.close();
-  sessionStorage.removeItem("member");
-  member.value = null;
-  connected.value = false;
-  loaded = "";
-  request++;
-  state.value.asset = "";
-  chats.value = [];
+function settings() {
+  draftNick.value = nick.value;
+  draftTheme.value = theme.value;
+  serverInput.value = service.value;
+  error.value = "";
+  modal.value = "settings";
 }
-async function fullscreen() {
-  if (document.fullscreenElement) await document.exitFullscreen();
-  else if (stage.value?.requestFullscreen)
-    await stage.value.requestFullscreen();
-  else wide.value = !wide.value;
-}
-async function copy() {
+function saveSettings() {
   try {
-    await navigator.clipboard.writeText(member.value!.invite);
-    status.value = "房间码已复制";
-  } catch {
-    status.value = member.value!.invite;
+    if (configurable) configureEndpoint(serverInput.value.trim());
+    service.value = endpoint;
+    nick.value = draftNick.value.trim();
+    theme.value = draftTheme.value;
+    recent.value = read(localStorage, key("recent"), []);
+    localStorage.setItem("theme", theme.value);
+    localStorage.setItem("nickname", nick.value.trim());
+    close();
+  } catch (e) {
+    error.value = message(e);
   }
 }
+function appearance() {
+  dark.value = !dark.value;
+  localStorage.setItem("dark", JSON.stringify(dark.value));
+}
+const reload = ref(0);
+watch(
+  [service, search, active, mode, reload],
+  (_, __, cleanup) => {
+    directoryError.value = "";
+    if (active.value || mode.value === "mine") return;
+    const ctrl = new AbortController();
+    listing.value = true;
+    rooms.value = [];
+    const timer = setTimeout(
+      async () => {
+        try {
+          rooms.value = await api<Card[]>(
+            "rooms?q=" +
+              encodeURIComponent(mode.value === "public" ? search.value : ""),
+            null,
+            undefined,
+            ctrl.signal,
+          );
+        } catch (e) {
+          if (!ctrl.signal.aborted) directoryError.value = message(e);
+        } finally {
+          if (!ctrl.signal.aborted) listing.value = false;
+        }
+      },
+      search.value ? 180 : 0,
+    );
+    cleanup(() => {
+      clearTimeout(timer);
+      ctrl.abort();
+    });
+  },
+  { immediate: true },
+);
 onMounted(() => {
-  const raw = sessionStorage.getItem("member");
-  if (raw) {
-    const m = JSON.parse(raw);
-    if (!invite.value || invite.value === m.invite) enter(m);
-  }
-  tick = window.setInterval(() => {
-    if (
-      connected.value &&
-      video.value &&
-      loaded === state.value.asset &&
-      video.value.readyState >= 2
-    )
-      align().catch(fail);
-  }, 3000);
-});
-onUnmounted(() => {
-  clearInterval(tick);
-  leave();
+  recent.value = read(localStorage, key("recent"), []);
+  const saved =
+    read<Member | null>(sessionStorage, key("active"), null) ??
+    read<Member | null>(sessionStorage, "member", null);
+  sessionStorage.removeItem("member");
+  if (saved?.token && (!initialInvite || cleaned.value === saved.invite))
+    enter(saved);
+  else if (initialInvite) lookup();
 });
 </script>
 <template>
-  <header>
-    <strong>月映</strong><span>共同观影</span
-    ><button v-if="member" @click="leave">离开房间</button>
-  </header>
-  <section v-if="!member" class="entry">
-    <h1>一起看部电影</h1>
-    <form @submit.prevent="join(!!!invite.trim())">
-      <label
-        >你的昵称<input
-          v-model="name"
-          required
-          maxlength="40"
-          placeholder="朋友怎么称呼你" /></label
-      ><label
-        >房间码<input v-model="invite" placeholder="新建房间时留空"
-      /></label>
-      <details v-if="configurable">
-        <summary>连接设置</summary>
-        <label
-          >月映服务地址<input v-model="serverUrl" type="url" required
-        /></label>
-      </details>
-      <button class="primary">
-        {{ invite.trim() ? "加入房间" : "创建房间" }}
+  <div
+    class="app-shell"
+    :class="[
+      { dark: dark || active, landscape: !active && mode === 'home' },
+      theme,
+    ]"
+  >
+    <header class="wrap top">
+      <button
+        class="brand"
+        aria-label="月映，返回观影大厅"
+        @click="active ? leave() : (mode = 'home')"
+      >
+        <i aria-hidden="true"></i>月映 <em>Yueying</em>
       </button>
-    </form>
-  </section>
-  <article v-else>
-    <nav>
-      <h1>观影房间</h1>
-      <button @click="copy">房间码 {{ member.invite }}</button
-      ><small>{{ connected ? "已连接" : "连接中…" }}</small>
-    </nav>
-    <div class="layout">
-      <div>
-        <div class="stage" :class="{ wide }" ref="stage">
-          <video
-            ref="video"
-            playsinline
-            @click="toggle"
-            @loadedmetadata="
-              duration = video?.duration || 0;
-              align().catch(fail);
-            "
-            @timeupdate="position = video?.currentTime || 0"
-            @ended="control({ playing: false, position: duration })"
-            @error="msg = '无法播放此片源，请检查格式或网络'"
-          ></video>
-          <p v-if="!state.asset">选择片源开始观影</p>
-          <div
-            v-for="c in chats"
-            :key="c.id"
-            class="bullet"
-            :style="{ top: 6 + c.line * 13 + '%' }"
-          >
-            {{ c.text }}
-          </div>
-          <button v-if="wide" @click="wide = false">退出影院</button>
-        </div>
-        <div class="controls">
-          <button :disabled="!state.asset" @click="toggle">
-            {{ state.playing ? "暂停" : "播放" }}</button
-          ><button @click="control({ position: Math.max(0, target() - 10) })">
-            −10秒</button
-          ><input
-            aria-label="播放进度"
-            type="range"
-            min="0"
-            :max="duration || 1"
-            step=".1"
-            :value="position"
-            @change="
-              control({
-                position: Number(($event.target as HTMLInputElement).value),
-              })
-            "
-          /><button
-            @click="control({ position: Math.min(duration, target() + 10) })"
-          >
-            +10秒</button
-          ><select
-            aria-label="倍速"
-            :value="state.rate"
-            @change="
-              control({
-                rate: Number(($event.target as HTMLSelectElement).value),
-              })
-            "
-          >
-            <option v-for="n in [0.5, 1, 1.25, 1.5, 2]" :value="n">
-              {{ n }}×
-            </option></select
-          ><button @click="fullscreen().catch(fail)">全屏</button>
-        </div>
-        <form class="chat" @submit.prevent="chat">
-          <input
-            v-model="text"
-            maxlength="200"
-            placeholder="发一条实时弹幕"
-          /><button :disabled="!connected">发送</button>
-        </form>
+      <nav v-if="!active" aria-label="主导航">
+        <button
+          :aria-current="mode === 'home' ? 'page' : undefined"
+          @click="mode = 'home'"
+        >
+          观影大厅</button
+        ><button
+          :aria-current="mode !== 'home' ? 'page' : undefined"
+          @click="mode = 'mine'"
+        >
+          我的房间
+        </button>
+      </nav>
+      <button v-else @click="leave()">← 观影大厅</button>
+      <div class="top-end">
+        <button
+          v-if="!active"
+          class="icon-btn"
+          :aria-label="dark ? '切换日间模式' : '切换夜间模式'"
+          @click="appearance"
+        >
+          {{ dark ? "☀" : "☾" }}</button
+        ><button
+          class="avatar"
+          :aria-label="active ? '当前昵称 ' + active.name : '个人与连接设置'"
+          :disabled="!!active || busy"
+          @click="settings"
+        >
+          {{ (active?.name || nick || "客").slice(0, 1) }}
+        </button>
       </div>
-      <aside>
-        <h2>房间片源</h2>
-        <label class="pick"
-          >{{ busy ? "上传中…" : "上传本地视频"
-          }}<input
-            type="file"
-            :disabled="busy"
-            accept="video/*,.mkv"
-            @change="select" /></label
-        ><button @click="refresh().catch(fail)">刷新列表</button>
-        <div v-for="a in assets" :key="a.id">
-          <button
-            class="item"
-            @click="control({ asset: a.id, position: 0, playing: false })"
-          >
-            {{ a.name }}</button
-          ><button v-if="!a.transcode" @click="transcode(a.id)">申请转码</button
-          ><small v-else
-            >{{ transcodeLabels[a.transcode] }} {{ a.detail }}</small
-          >
+    </header>
+    <WatchRoom
+      v-if="active"
+      :key="active.token"
+      :member="active"
+      @expired="leave(true)"
+    />
+    <main v-else class="wrap lobby">
+      <section v-if="mode === 'home'" class="hero">
+        <div class="hero-copy">
+          <h1>
+            {{ theme === "letter" ? "给你留了" : "今晚，" }}<br />{{
+              theme === "letter" ? "一个座位。" : "一起看电影。"
+            }}
+          </h1>
+          <form @submit.prevent="lookup()">
+            <div class="code-label">
+              <label for="code">朋友的房间码</label
+              ><small>{{ cleaned.length }} / 16</small>
+            </div>
+            <input
+              id="code"
+              :value="code"
+              class="code-input"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="····　····　····　····"
+              aria-describedby="code-hint"
+              :aria-invalid="!!codeError"
+              @input="formatCode"
+              @compositionend="formatCode"
+              @paste="pasteInvite"
+            />
+            <small id="code-hint">可粘贴房间码或邀请链接</small>
+            <p v-if="codeError" role="alert" class="error">{{ codeError }}</p>
+            <div class="actions">
+              <button class="primary" :disabled="busy">
+                {{ busy ? "正在连接…" : "加入房间　→" }}</button
+              ><button type="button" :disabled="busy" @click="create">
+                ＋ 创建房间
+              </button>
+            </div>
+          </form>
         </div>
-      </aside>
-    </div>
-    <small>{{ status }}</small>
-  </article>
-  <div v-if="msg" class="error" role="alert">
-    {{ msg }} <button @click="msg = ''">关闭</button>
+      </section>
+      <div v-if="mode !== 'home'" class="actions directory-tabs">
+        <button :aria-pressed="mode === 'mine'" @click="mode = 'mine'">
+          我的房间</button
+        ><button :aria-pressed="mode === 'public'" @click="mode = 'public'">
+          公开房间
+        </button>
+      </div>
+      <p v-if="codeError && mode !== 'home'" role="alert" class="error">
+        {{ codeError }}
+      </p>
+      <section v-if="mode !== 'public'" class="shelf">
+        <div class="section-head">
+          <h2>我的房间</h2>
+          <button
+            v-if="mode === 'home' && recent.length > 2"
+            @click="mode = 'mine'"
+          >
+            查看全部 →
+          </button>
+        </div>
+        <div v-if="recent.length" class="cards">
+          <button
+            v-for="r in mode === 'home' ? recent.slice(0, 2) : recent"
+            :key="r.invite"
+            class="card"
+            :disabled="busy"
+            @click="lookup(r.invite)"
+          >
+            <i class="thumb"></i
+            ><span
+              ><strong>{{ r.title }}</strong
+              ><small>{{
+                r.owner ? "我创建的房间" : "我加入的房间"
+              }}</small></span
+            ><b>›</b>
+          </button>
+        </div>
+        <p v-else class="muted">还没有加入过房间。</p>
+      </section>
+      <section v-if="mode !== 'mine'" class="shelf">
+        <div class="section-head">
+          <h2>公开房间</h2>
+          <button
+            v-if="mode === 'home' && rooms.length > 4"
+            @click="mode = 'public'"
+          >
+            查看全部 →
+          </button>
+        </div>
+        <input
+          v-if="mode === 'public'"
+          v-model="search"
+          aria-label="搜索公开房间"
+          placeholder="按名称或房间码搜索"
+        />
+        <p v-if="directoryError" role="status">
+          {{ directoryError }} <button @click="reload++">重试</button>
+        </p>
+        <p v-else-if="listing" class="muted">正在获取房间…</p>
+        <p v-else-if="!rooms.length" class="muted">
+          {{
+            search && mode === "public"
+              ? "没有找到匹配的公开房间。"
+              : "暂无公开房间。"
+          }}
+        </p>
+        <div v-else class="cards">
+          <button
+            class="card"
+            v-for="r in mode === 'home' ? rooms.slice(0, 4) : rooms"
+            :key="r.invite"
+            :disabled="busy"
+            @click="lookup(r.invite)"
+          >
+            <i class="avatar">{{ r.creator.slice(0, 1) }}</i
+            ><span
+              ><strong>{{ r.title }}</strong
+              ><small>创建人 · {{ r.creator }}</small></span
+            ><b>→</b>
+          </button>
+        </div>
+      </section>
+    </main>
+    <DialogPanel
+      v-if="modal"
+      :title="
+        modal === 'settings'
+          ? '个人与连接设置'
+          : modal === 'create'
+            ? '创建房间'
+            : '加入房间'
+      "
+      @close="close"
+    >
+      <form v-if="modal === 'settings'" @submit.prevent="saveSettings">
+        <label>放映室昵称<input v-model="draftNick" maxlength="40" /></label>
+        <label
+          >外观<select v-model="draftTheme">
+            <option value="phase">月相</option>
+            <option value="letter">银幕来信</option>
+          </select></label
+        >
+        <label v-if="configurable"
+          >月映服务地址<input v-model="serverInput" type="url" required
+        /></label>
+        <p v-if="error" role="alert" class="error">{{ error }}</p>
+        <button class="primary">保存</button>
+      </form>
+      <form v-else @submit.prevent="submit">
+        <div v-if="modal === 'join'" class="ticket">
+          <small>即将加入</small><strong>{{ preview?.title }}</strong
+          ><small v-if="preview?.creator">创建人 · {{ preview.creator }}</small>
+        </div>
+        <label v-else
+          >房间名称<input
+            v-model="title"
+            maxlength="60"
+            placeholder="给放映室起个名字"
+            required
+        /></label>
+        <label
+          >你的昵称<input
+            v-model="nick"
+            maxlength="40"
+            required
+            placeholder="朋友怎么称呼你"
+        /></label>
+        <label v-if="modal === 'create'" class="check"
+          ><input type="checkbox" v-model="listed" />在公开房间列表展示</label
+        >
+        <p v-if="error" role="alert" class="error">{{ error }}</p>
+        <button
+          class="primary"
+          :disabled="
+            busy || !nick.trim() || (modal === 'create' && !title.trim())
+          "
+        >
+          {{
+            busy
+              ? "正在进入…"
+              : modal === "create"
+                ? "创建并进入"
+                : "进入放映室"
+          }}
+          →
+        </button>
+      </form>
+    </DialogPanel>
   </div>
 </template>

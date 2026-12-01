@@ -67,7 +67,11 @@ func (a *app) wrap(auth bool, h handler) http.HandlerFunc {
 			u.token = hash(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 			e = a.db.QueryRow(r.Context(), "select room,nickname from members where token=$1", u.token).Scan(&u.room, &u.name)
 			if e != nil {
-				http.Error(w, "请重新加入房间", 401)
+				if errors.Is(e, pgx.ErrNoRows) {
+					http.Error(w, "请重新加入房间", 401)
+				} else {
+					http.Error(w, "连接房间服务失败，请重试", 503)
+				}
 				return
 			}
 		}
@@ -111,6 +115,8 @@ func (a *app) routes() http.Handler {
 		}
 		w.WriteHeader(204)
 	})
+	r.Get("/api/v1/rooms", a.wrap(false, a.directory))
+	r.Get("/api/v1/rooms/{invite}", a.wrap(false, a.preview))
 	r.Post("/api/v1/rooms", a.wrap(false, a.join))
 	r.Post("/api/v1/join", a.wrap(false, a.join))
 	r.Post("/api/v1/uploads", a.wrap(true, a.begin))
@@ -122,12 +128,24 @@ func (a *app) routes() http.Handler {
 	return r
 }
 func (a *app) join(w http.ResponseWriter, r *http.Request, _ identity) error {
-	var p struct{ Name, Invite string }
+	var p struct {
+		Name, Invite, Title string
+		Listed              bool
+	}
 	if e := body(r, &p); e != nil {
 		return e
 	}
+	p.Name = strings.TrimSpace(p.Name)
+	p.Invite = strings.ToLower(strings.TrimSpace(p.Invite))
 	if len([]rune(p.Name)) < 1 || len([]rune(p.Name)) > 40 {
 		return bad("请输入 1–40 字昵称")
+	}
+	p.Title = strings.TrimSpace(p.Title)
+	if len([]rune(p.Title)) > 60 {
+		return bad("房间名称最多 60 字")
+	}
+	if p.Title == "" {
+		p.Title = "观影房间"
 	}
 	c := r.Context()
 	tx, e := a.db.Begin(c)
@@ -136,12 +154,13 @@ func (a *app) join(w http.ResponseWriter, r *http.Request, _ identity) error {
 	}
 	defer tx.Rollback(c)
 	id := token()
-	if strings.HasSuffix(r.URL.Path, "/rooms") {
+	owner := strings.HasSuffix(r.URL.Path, "/rooms")
+	if owner {
 		p.Invite = token()[:16]
-		_, e = tx.Exec(c, "insert into rooms(id,invite)values($1,$2)", id, p.Invite)
+		_, e = tx.Exec(c, "insert into rooms(id,invite,title,creator,listed)values($1,$2,$3,$4,$5)", id, p.Invite, p.Title, p.Name, p.Listed)
 	} else {
-		e = tx.QueryRow(c, "select id from rooms where invite=$1", p.Invite).Scan(&id)
-		if e != nil {
+		e = tx.QueryRow(c, "select id,title from rooms where invite=$1", p.Invite).Scan(&id, &p.Title)
+		if errors.Is(e, pgx.ErrNoRows) {
 			return bad("房间码无效")
 		}
 	}
@@ -156,7 +175,7 @@ func (a *app) join(w http.ResponseWriter, r *http.Request, _ identity) error {
 	if e = tx.Commit(c); e != nil {
 		return e
 	}
-	return respond(w, map[string]string{"token": t, "invite": p.Invite, "room": id, "name": p.Name})
+	return respond(w, map[string]any{"token": t, "invite": p.Invite, "room": id, "name": p.Name, "title": p.Title, "owner": owner})
 }
 func (a *app) migrate(c context.Context, id, target string) error {
 	dst := a.stores[target]

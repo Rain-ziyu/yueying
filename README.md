@@ -16,7 +16,11 @@ $env:ALLOWED_ORIGINS='http://localhost:5173,https://your-site.vercel.app,https:/
 go run .
 ```
 
-默认端口 8080，可配置 PORT 和 LISTEN_HOST。Vercel 的项目根选 web，构建使用 npm run build，输出 dist。设置 VITE_API_URL 为实际 Go 服务的 HTTPS 根地址。开发时在 web 执行 npm ci 和 npm run dev。未指定构建期地址时，可在客户端进房页的「连接设置」填写服务地址。WebSocket 自动从同一地址派生。浏览器邀请地址为网站根地址加 ?room=房间码。
+默认端口 8080，可配置 PORT 和 LISTEN_HOST。Vercel 的项目根选 web，构建使用 npm run build，输出 dist。设置 VITE_API_URL 为实际 Go 服务的 HTTPS 根地址。开发时在 web 执行 npm ci 和 npm run dev。未指定构建期地址时，可在大厅右上角的「个人与连接设置」填写服务地址。WebSocket 自动从同一地址派生。浏览器邀请地址为网站根地址加 ?room=房间码。
+
+大厅支持粘贴 16 位房间码或邀请链接，确认房间名称和创建人后以昵称加入。新建房间默认仅凭邀请进入，创建者可勾选公开展示。最近房间保存在本机，成员凭据限于当前标签页会话。原生包可设置构建变量 `VITE_INVITE_URL` 为已部署的 Web 客户端地址，用于生成可直接打开的邀请链接。
+
+放映室通过 WebSocket 同步在线名单、片单变化和播放状态。网络恢复后会重新拉取片单并校准进度。上传面板支持暂停和继续，房间已有影片时，新上传的影片加入片单，由成员决定切换时机。
 
 存储端 CORS 允许实际客户端来源、PUT/GET/HEAD、Content-Type、Authorization 和 Range，暴露 ETag、Content-Length、Content-Range、Accept-Ranges。App 端应按真机 WebView 实际 Origin 配置。不要把存储密钥打进客户端。仅本机模拟器可在存储配置中使用 localHTTP。内测使用房间邀请和访客凭据，建房接口默认开放；对公网发布应先限制建房和上传入口。
 

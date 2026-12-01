@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -73,10 +74,27 @@ func TestStorageSwitch(t *testing.T) {
 		json.Unmarshal(b, &out)
 		return out
 	}
-	room := call("rooms", "", map[string]string{"name": "房主"}, 200)
+	title := "周末放映 " + token()[:6]
+	room := call("rooms", "", map[string]any{"name": "房主", "title": title, "listed": true}, 200)
+	preview := call("rooms/"+room["invite"].(string), "", nil, 200)
+	if preview["title"] != title || preview["creator"] != "房主" {
+		t.Fatalf("room preview: %+v", preview)
+	}
+	call("rooms/missing", "", nil, 404)
 	owner := room["token"].(string)
 	peer := call("join", "", map[string]any{"name": "朋友", "invite": room["invite"]}, 200)["token"].(string)
-	other := call("rooms", "", map[string]string{"name": "另一房间"}, 200)["token"].(string)
+	private := call("rooms", "", map[string]string{"name": "另一房间", "title": title}, 200)
+	other := private["token"].(string)
+	directory, err := http.Get(srv.URL + "/api/v1/rooms?q=" + url.QueryEscape(title))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cards []roomCard
+	err = json.NewDecoder(directory.Body).Decode(&cards)
+	directory.Body.Close()
+	if err != nil || len(cards) != 1 || cards[0].Invite != room["invite"] {
+		t.Fatalf("public directory: %+v %v", cards, err)
+	}
 	create := func() string {
 		return call("uploads", owner, map[string]any{"name": "movie.mp4", "bytes": 6, "protocols": []string{protocol}}, 200)["id"].(string)
 	}
@@ -163,9 +181,11 @@ func TestStorageSwitch(t *testing.T) {
 	defer w2.Close()
 	w1.WriteJSON(map[string]any{"type": "control", "state": state{Asset: id, Rate: 1.5, Position: 8}})
 	var event struct {
-		Type  string
-		State state
-		Text  string
+		Type    string
+		State   state
+		Text    string
+		Message string
+		Names   []string
 	}
 	if e = w2.ReadJSON(&event); e != nil || event.State.Position != 8 || event.State.Version != 1 {
 		t.Fatalf("sync: %+v %v", event, e)
@@ -174,4 +194,35 @@ func TestStorageSwitch(t *testing.T) {
 	if e = w2.ReadJSON(&event); e != nil || event.Text != "暂停弹幕" {
 		t.Fatal("chat", e)
 	}
+
+	// Both clients acted on version zero. The stale sender receives the committed
+	// state and a rejection, while the peer's accepted command remains intact.
+	w2.WriteJSON(map[string]any{"type": "control", "state": state{Asset: id, Rate: 1, Position: 2}})
+	if err := w2.ReadJSON(&event); err != nil || event.Type != "state" || event.Message == "" || event.State.Version != 1 || event.State.Position != 8 {
+		t.Fatalf("stale control: %+v %v", event, err)
+	}
+
+	// Presence is opt-in so existing clients keep their original message sequence.
+	observer, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/live", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer observer.Close()
+	observer.SetReadDeadline(time.Now().Add(5 * time.Second))
+	observer.WriteJSON(map[string]any{"token": owner, "presence": true})
+	if err = observer.ReadJSON(&event); err != nil || event.Type != "state" {
+		t.Fatal("reconnect snapshot", err)
+	}
+	if err = observer.ReadJSON(&event); err != nil || event.Type != "members" || len(event.Names) != 2 {
+		t.Fatal("two members across three connections", event, err)
+	}
+	w2.Close()
+	if err = observer.ReadJSON(&event); err != nil || len(event.Names) != 1 || event.Names[0] != "房主" {
+		t.Fatal("member left", event, err)
+	}
+	put(create(), "second")
+	if err = observer.ReadJSON(&event); err != nil || event.Type != "assets" {
+		t.Fatal("uploaded asset notification", event, err)
+	}
+
 }

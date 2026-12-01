@@ -18,3 +18,8 @@ CREATE TABLE IF NOT EXISTS transcodes (
  asset text PRIMARY KEY REFERENCES assets(id), status text NOT NULL DEFAULT 'queued',
  task_id text, reserved_minutes integer NOT NULL DEFAULT 0, created_at timestamptz NOT NULL DEFAULT now(), detail text NOT NULL DEFAULT ''
 );
+
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS title text NOT NULL DEFAULT '观影房间';
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS creator text NOT NULL DEFAULT '';
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS listed boolean NOT NULL DEFAULT false;
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();

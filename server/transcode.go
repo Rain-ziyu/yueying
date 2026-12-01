@@ -31,6 +31,9 @@ func (a *app) queueTranscode(w http.ResponseWriter, r *http.Request, u identity)
 	if e != nil {
 		return e
 	}
+	if res.RowsAffected() == 1 {
+		a.assetsChanged(u.room)
+	}
 	return respond(w, map[string]bool{"queued": res.RowsAffected() == 1})
 }
 
