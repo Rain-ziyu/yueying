@@ -18,6 +18,7 @@ try {
     const page = await browser.newPage({
       isMobile: true,
       hasTouch: true,
+      colorScheme: "light",
       viewport: { width: 360, height: 800 },
     });
     await page.route("**/api/v1/**", (route) => {
@@ -29,16 +30,27 @@ try {
           self: { id: "owner", role: "owner", permissions: {} },
         },
         "/api/v1/account/me": profile,
+        "/api/v1/account/guests": [
+          { title, invite: "0123456789abcdef", creator: "房主" },
+        ],
         "/api/v1/rooms": { rooms: [], more: false },
       };
       return route.fulfill({ json: responses[path] ?? [] });
     });
     const disconnected = Promise.withResolvers();
-    await page.routeWebSocket("**/api/v1/live", (socket) =>
-      socket.onClose(disconnected.resolve),
-    );
+    await page.routeWebSocket("**/api/v1/live", (socket) => {
+      socket.onClose(disconnected.resolve);
+      socket.send(
+        JSON.stringify({
+          type: "mediaSession",
+          identity: "viewer",
+          ticket: "",
+        }),
+      );
+    });
     await page.addInitScript(
       ({ signedIn, profile, api }) => {
+        localStorage.setItem("theme", signedIn ? "letter" : "phase");
         if (signedIn)
           localStorage.setItem(
             "yueying-account:" + api,
@@ -63,6 +75,34 @@ try {
     await page.goto(process.env.TEST_WEB_URL || "http://localhost:5173");
     await page.getByRole("heading", { name: title }).waitFor();
     const header = page.getByRole("banner");
+    const palette = () =>
+      page
+        .locator(".app-shell")
+        .first()
+        .evaluate((el) => {
+          const css = getComputedStyle(el);
+          return [
+            css.colorScheme,
+            css.backgroundColor,
+            css.color,
+            css.getPropertyValue("--accent"),
+          ];
+        });
+    const initial = await palette();
+    assert.equal(initial[0], "light");
+    await header.getByRole("button", { name: "切换夜间模式" }).click();
+    await page.locator(".cinema-room.dark").waitFor();
+    const night = await palette();
+    assert.equal(night[0], "dark");
+    assert.notEqual(night[1], initial[1]);
+    assert.equal(await page.locator(".call-controls .call-toggle").count(), 4);
+    for (const toggle of await page
+      .locator(".call-controls .call-toggle")
+      .all()) {
+      const icon = await toggle.locator(":scope > svg").boundingBox();
+      const target = await toggle.boundingBox();
+      assert.ok(icon.width <= 18 && target.width >= 44 && target.height >= 44);
+    }
     const account = header.getByRole("button", {
       name: signedIn ? profile.name : "账号登录",
     });
@@ -90,9 +130,12 @@ try {
             range.selectNodeContents(node);
             return [...range.getClientRects()].filter((rect) => rect.width);
           });
-          const controls = [".brand", ".account-trigger", ".exit"].map((s) =>
-            header.querySelector(s).getBoundingClientRect(),
-          );
+          const controls = [
+            ".brand",
+            ".theme-toggle",
+            ".account-trigger",
+            ".exit",
+          ].map((s) => header.querySelector(s).getBoundingClientRect());
           const overlaps = controls.some((a, i) =>
             controls
               .slice(i + 1)
@@ -165,6 +208,18 @@ try {
       await page.evaluate(() => sessionStorage.getItem("member")),
       null,
     );
+    assert.deepEqual(await palette(), night);
+    await page.getByRole("button", { name: "切换日间模式" }).click();
+    await page.getByRole("button", { name: "切换夜间模式" }).waitFor();
+    assert.deepEqual(await palette(), initial);
+    if (!signedIn) {
+      await page
+        .getByRole("button", { name: new RegExp(title) })
+        .first()
+        .click();
+      await page.locator(".cinema-room").waitFor();
+      assert.deepEqual(await palette(), initial);
+    }
     await page.close();
   }
   console.log(

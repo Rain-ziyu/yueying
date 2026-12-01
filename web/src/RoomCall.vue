@@ -310,8 +310,10 @@ function resumeAudio() {
   align-items: center;
   gap: 0.5rem;
 }
+.call-controls { gap: 3px; }
+.call-controls small { margin-inline-start: 5px; color: var(--muted); }
 .room-call {
-  margin: 0.6rem 0 1rem;
+  margin: 0 0 .65rem;
 }
 .camera-tile {
   margin-top: 0.5rem;

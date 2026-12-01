@@ -72,41 +72,53 @@ const label = computed(() => {
   flex: none;
   display: inline-grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: 32px;
+  height: 32px;
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 13px;
-  background: var(--card);
   color: var(--muted);
 }
-.call-toggle[aria-pressed="true"] {
-  background: var(--soft);
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 36%, var(--line));
+.call-toggle::before {
+  content: "";
+  position: absolute;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
 }
-.call-toggle:enabled:hover {
-  border-color: var(--accent);
+.call-toggle[aria-pressed="true"] {
+  color: var(--accent);
+}
+.call-toggle[aria-pressed="true"]::before {
+  background: var(--soft);
+}
+.call-toggle:enabled:hover::before {
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 .call-toggle > svg {
-  width: 21px;
-  height: 21px;
+  position: relative;
+  width: 17px;
+  height: 17px;
+}
+@media (pointer: coarse), (max-width: 680px) {
+  .call-toggle {
+    width: 44px;
+    height: 44px;
+  }
 }
 .indicator {
   position: absolute;
-  right: 1px;
-  bottom: 1px;
+  left: calc(50% + 2px);
+  top: calc(50% + 2px);
   display: grid;
   place-items: center;
-  width: 16px;
-  height: 16px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   background: var(--card);
   color: var(--ink);
 }
 .indicator svg {
-  width: 12px;
-  height: 12px;
+  width: 10px;
+  height: 10px;
   stroke-width: 2;
 }
 @media (prefers-reduced-motion: no-preference) {

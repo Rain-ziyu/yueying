@@ -25,6 +25,8 @@ import AccountMenu from "./AccountMenu.vue";
 import { session, accountApi, accountJoin } from "./account";
 import { forget } from "./rooms";
 import Lobby from "./Lobby.vue";
+import { useAppearance } from "./appearance";
+import ThemeToggle from "./ThemeToggle.vue";
 import DialogPanel from "./DialogPanel.vue";
 import RoomManagement from "./RoomManagement.vue";
 import {
@@ -42,7 +44,7 @@ type State = {
   version: number;
   at: number;
 };
-const roomTheme=ref(localStorage.getItem("theme"));
+const { shell, dark, theme, appearance } = useAppearance();
 const panel=ref<"invite"|"members"|"sources"|null>(null);
 const member = ref<Member | null>(null);
 const info = ref<RoomInfo>();
@@ -393,7 +395,6 @@ async function bindCurrent() {
   enter(joined);
 }
 function enter(m: Member) {
-  roomTheme.value=localStorage.getItem("theme");
   manage.value = false;
   member.value = m;
   sessionStorage.setItem("member", JSON.stringify(m));
@@ -1017,14 +1018,15 @@ onUnmounted(() => {
 });
 </script>
 <template>
-  <div v-if="member" class="cinema-room" :class="{letter:roomTheme==='letter'}">
+  <div v-if="member" ref="shell" class="app-shell cinema-room" :class="[theme, { dark }]">
   <header class="mast">
     <div class="bar shell">
       <button type="button" class="brand" aria-label="月映，返回首页" title="返回首页" @click="leave">
-        <span class="brand-mark" aria-hidden="true"></span><strong>月映</strong>
+        <span class="brand-mark" aria-hidden="true"></span><strong>月映</strong><em>Yueying</em>
       </button>
       <span class="mast-label">共同观影</span>
       <div class="room-account-actions">
+        <ThemeToggle :dark="dark" @click="appearance" />
         <AccountMenu />
         <button type="button" class="exit" aria-label="离开房间" title="离开房间" @click="leave">
           <LogOut aria-hidden="true" /><span>离开房间</span>

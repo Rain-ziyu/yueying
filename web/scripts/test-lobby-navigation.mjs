@@ -38,10 +38,18 @@ try {
 
   await page.getByText("正在获取房间…", { exact: true }).waitFor();
   await page.waitForFunction(() => pendingLists.length === 1);
+  const hasBackdrop = () =>
+    page
+      .locator(".directory")
+      .evaluate((el) =>
+        getComputedStyle(el, "::before").backgroundImage.includes("url("),
+      );
   await tab("我的房间").click();
+  assert.ok(await hasBackdrop());
   assert.ok(await page.evaluate(() => pendingLists[0].signal.aborted));
   const publicTab = page.getByRole("button", { name: "公开房间", exact: true });
   await publicTab.click();
+  assert.ok(await hasBackdrop());
   await page.getByText("正在获取房间…").waitFor();
   await page.waitForFunction(() => pendingLists.length === 2);
   await tab("观影大厅").click();
@@ -94,12 +102,28 @@ try {
   const brand = page.getByRole("button", { name: "月映，返回观影大厅" });
   const background = () =>
     brand.evaluate((el) => getComputedStyle(el).backgroundColor);
+  const moons = () =>
+    brand
+      .locator(".brand-mark")
+      .evaluate((el) =>
+        ["::before", "::after"].map(
+          (part) => getComputedStyle(el, part).transform,
+        ),
+      );
+  await page.mouse.move(0, 0);
+  const resting = await moons();
   const original = await background();
   await brand.hover();
   await brand.evaluate(async (el) => {
-    await Promise.all(el.getAnimations().map((a) => a.finished));
+    await Promise.all(
+      el.getAnimations({ subtree: true }).map((a) => a.finished),
+    );
   });
   assert.equal(await background(), original);
+  const hovered = await moons();
+  assert.ok(hovered.every((transform, i) => transform !== resting[i]));
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  assert.deepEqual(await moons(), resting);
 
   await page.emulateMedia({ reducedMotion: "no-preference" });
   const toggle = page.getByRole("button", { name: /切换(日间|夜间)模式/ });

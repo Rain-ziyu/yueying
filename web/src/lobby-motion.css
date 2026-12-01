@@ -1,60 +1,3 @@
-.app-shell {
-  --paper: #f8f8fc;
-  --ink: #252438;
-  --sub: #605e70;
-  --line: #d9d8e4;
-  --surface: #fff;
-  --card: var(--surface);
-  --muted: var(--sub);
-  --soft: #eae7f4;
-  --accent: #51438d;
-  --on-accent: white;
-  --art: url("./art/seaside-day.webp");
-  --hero-height: clamp(474px, 42vw, 660px);
-  --curve: 18px;
-  min-height: 100dvh;
-  background: var(--paper);
-  color: var(--ink);
-  isolation: isolate;
-  position: relative;
-}
-.app-shell.theme-veil {
-  position: fixed;
-  inset: 0;
-  min-height: 0;
-  z-index: 20;
-  pointer-events: none;
-}
-.app-shell.letter {
-  --paper: #faf5eb;
-  --ink: #372922;
-  --accent: #99402f;
-  --soft: #efe3d4;
-  --surface: #fffaf3;
-  --line: #ded0bf;
-  --curve: 5px;
-}
-.app-shell.dark {
-  color-scheme: dark;
-  --paper: #19191f;
-  --ink: #f1eff6;
-  --sub: #bdbac8;
-  --surface: #26252d;
-  --line: #45424d;
-  --accent: #c8bcf6;
-  --on-accent: #231d37;
-  --art: var(--seaside-night);
-  --soft: #393343;
-}
-.dark.letter {
-  --paper: #201b19;
-  --surface: #2b2421;
-  --soft: #41332d;
-  --line: #50413a;
-  --accent: #f3b49c;
-  --ink: #fff6ee;
-  --sub: #c9b7a9;
-}
 .landscape::before {
   content: "";
   position: absolute;
@@ -71,6 +14,46 @@
     linear-gradient(0deg, var(--paper), transparent 15%),
     linear-gradient(90deg, #172841a8, transparent 55%),
     var(--art) 62% center/cover no-repeat;
+}
+.directory {
+  --scene-position: 78% 64%;
+  --scene-tint: color-mix(in srgb, var(--paper) 84%, transparent);
+}
+.directory.public {
+  --scene-position: 40% 47%;
+}
+.directory::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: -1;
+  height: clamp(440px, 79vh, 780px);
+  max-height: 100%;
+  background:
+    linear-gradient(0deg, var(--paper), transparent 43%),
+    linear-gradient(90deg, var(--scene-tint), transparent 76%),
+    linear-gradient(var(--scene-tint), transparent 24%),
+    var(--art) var(--scene-position) / cover no-repeat;
+  pointer-events: none;
+}
+.directory .shelf {
+  border-bottom: 0;
+  padding-top: clamp(54px, 8vw, 118px);
+}
+.directory .section-head {
+  margin-bottom: 20px;
+}
+.directory h2 {
+  font-size: clamp(26px, 3vw, 40px);
+}
+.directory .shelf > p {
+  display: table;
+  padding: 12px 18px;
+  background: var(--surface);
+  border-radius: var(--curve);
+}
+.directory .shelf > input {
+  max-width: 32rem;
 }
 .wrap {
   width: min(100%, 1480px);
@@ -195,24 +178,6 @@ select {
     normal 19px Georgia,
     serif;
   letter-spacing: 0;
-}
-.brand i {
-  height: 26px;
-  width: 29px;
-  position: relative;
-  display: inline-block;
-}
-.brand i::before,
-.brand i::after {
-  content: "";
-  position: absolute;
-  inset: 0 7px 0 0;
-  border: 2px solid currentColor;
-  border-radius: 50%;
-  transform: rotate(28deg);
-}
-.brand i::after {
-  inset: 0 0 0 7px;
 }
 .top nav {
   gap: 8px;
@@ -466,6 +431,11 @@ select {
     text-decoration: none;
     box-shadow: inset 0 -2px var(--accent);
   }
+  .directory::before {
+    top: 90px;
+    height: clamp(330px, 56vh, 470px);
+  }
+  .directory .shelf { padding-top: 42px; }
   .landscape::before {
     display: none;
   }

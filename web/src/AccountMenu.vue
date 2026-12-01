@@ -588,8 +588,7 @@ onMounted(() => {
   height: 26px;
   object-fit: contain;
 }
-.dark .provider-icon,
-.cinema-room .provider-icon {
+.dark .provider-icon {
   filter: brightness(1.18);
 }
 .provider-status {

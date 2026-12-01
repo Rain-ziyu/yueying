@@ -10,10 +10,8 @@ import {
 import {
   ArrowRight,
   GripVertical,
-  Moon,
   Plus,
   Settings,
-  Sun,
 } from "@lucide/vue";
 import { api, endpoint, configureEndpoint, type Member } from "./api";
 import AccountMenu from "./AccountMenu.vue";
@@ -21,7 +19,8 @@ import { accountApi, accountJoin, session, readSession } from "./account";
 import { saved, remember, forget, guestRooms, type Saved } from "./rooms";
 import { restoreRoomOrder, vRoomOrder } from "./roomOrder";
 import DialogPanel from "./DialogPanel.vue";
-import { useThemeReveal } from "./themeReveal";
+import { useAppearance } from "./appearance";
+import ThemeToggle from "./ThemeToggle.vue";
 const emit = defineEmits<{ enter: [member: Member] }>();
 
 type Card = { invite: string; title: string; creator: string };
@@ -32,13 +31,6 @@ type Recent = {
   name: string;
   guest?: Saved;
 };
-function read<T>(store: Storage, key: string, fallback: T): T {
-  try {
-    return JSON.parse(store.getItem(key) || "null") ?? fallback;
-  } catch {
-    return fallback;
-  }
-}
 const initialInvite = new URL(location.href).searchParams.get("room") || "";
 const code = ref(initialInvite),
   nick = ref(localStorage.getItem("nickname") || "");
@@ -57,17 +49,8 @@ const search = ref(""),
 const service = ref(endpoint),
   serverInput = ref(endpoint),
   configurable = !import.meta.env.VITE_API_URL;
-const recent = ref<Recent[]>([]),
-  dark = ref(
-    read(
-      localStorage,
-      "dark",
-      matchMedia("(prefers-color-scheme: dark)").matches,
-    ),
-  );
-const theme = ref(
-  localStorage.getItem("theme") === "letter" ? "letter" : "phase",
-);
+const recent = ref<Recent[]>([]);
+const { shell, dark, theme, appearance, setTheme } = useAppearance();
 const draftNick = ref(""),
   draftTheme = ref(theme.value);
 
@@ -288,10 +271,6 @@ function settings() {
   error.value = "";
   modal.value = "settings";
 }
-const shell = ref<HTMLElement>();
-const reveal = useThemeReveal();
-let targetDark = dark.value;
-
 function saveSettings(event: SubmitEvent) {
   try {
     if (configurable) configureEndpoint(serverInput.value.trim());
@@ -307,29 +286,13 @@ function saveSettings(event: SubmitEvent) {
         (event.currentTarget as HTMLFormElement).querySelector(
           "button.primary",
         )!;
-      reveal(shell.value!, button, [next, targetDark ? "dark" : ""], () => {
-        theme.value = next;
-        localStorage.setItem("theme", next);
-      });
+      setTheme(next, button);
     }
     localStorage.setItem("nickname", nick.value.trim());
     close();
   } catch (e) {
     error.value = message(e);
   }
-}
-function appearance(event: MouseEvent) {
-  const next = !targetDark;
-  targetDark = next;
-  reveal(
-    shell.value!,
-    event.currentTarget as HTMLElement,
-    [theme.value, next ? "dark" : ""],
-    () => {
-      dark.value = next;
-      localStorage.setItem("dark", JSON.stringify(next));
-    },
-  );
 }
 const reload = ref(0),
   more = ref(false);
@@ -457,7 +420,7 @@ onMounted(() => {
   <div
     ref="shell"
     class="app-shell"
-    :class="[{ dark, landscape: mode === 'home' }, theme]"
+    :class="[theme, mode, { dark, landscape: mode === 'home', directory: mode !== 'home' }]"
   >
     <header class="wrap top">
       <button
@@ -465,7 +428,7 @@ onMounted(() => {
         aria-label="月映，返回观影大厅"
         @click="mode = 'home'"
       >
-        <i aria-hidden="true"></i>月映 <em>Yueying</em>
+        <i class="brand-mark" aria-hidden="true"></i>月映 <em>Yueying</em>
       </button>
       <nav aria-label="主导航">
         <button
@@ -488,16 +451,7 @@ onMounted(() => {
       </nav>
 
       <div class="top-end">
-        <button
-          class="icon-btn"
-          :aria-label="dark ? '切换日间模式' : '切换夜间模式'"
-          @click="appearance"
-        >
-          <Sun v-if="dark" aria-hidden="true" /><Moon
-            v-else
-            aria-hidden="true"
-          />
-        </button>
+        <ThemeToggle :dark="dark" @click="appearance" />
         <button
           class="icon-btn"
           aria-label="个人与连接设置"
