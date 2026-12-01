@@ -506,7 +506,7 @@ onMounted(() => {
         >
           <Settings aria-hidden="true" />
         </button>
-        <AccountMenu />
+        <AccountMenu :service="service" />
       </div>
     </header>
     <main class="wrap motion-lobby" @pointermove.passive="lightCard">

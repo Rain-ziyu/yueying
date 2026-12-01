@@ -4,6 +4,7 @@ import alipayIcon from "./art/providers/alipay.svg";
 import huaweiIcon from "./art/providers/huawei.svg";
 import wechatIcon from "./art/providers/wechat.svg";
 import qqIcon from "./art/providers/qq.svg";
+import { api } from "./api";
 import ProfileEditor from "./ProfileEditor.vue";
 import {
   ArrowRight,
@@ -18,7 +19,6 @@ import {
 import {
   providerName,
   refreshProfile,
-  accountApi,
   session,
   signIn,
   signOut,
@@ -41,26 +41,37 @@ const providerIcons: Partial<Record<string, string>> = {
   qq: qqIcon,
 };
 type Provider = { id: string; name: string; enabled: boolean };
-const options = ref<Provider[]>([]),
+const props = defineProps<{ service?: string }>();
+const options = ref<Provider[]>(),
   listError = ref(""),
   retry = ref(0);
-const enabledProviders = computed(() => options.value.filter((p) => p.enabled));
+const enabledProviders = computed(
+  () => options.value?.filter((p) => p.enabled) ?? [],
+);
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
-watch([open, session, retry], async ([visible], _, onCleanup) => {
-  options.value = [];
-  listError.value = "";
-  if (!visible || session.value) return;
-  let active = true;
-  onCleanup(() => {
-    active = false;
-  });
-  try {
-    const list = await accountApi<Provider[]>("account/providers");
-    if (active) options.value = list;
-  } catch (e) {
-    if (active) listError.value = errorText(e);
-  }
-});
+// Start discovery before the panel opens and reuse it across open/close cycles.
+watch(
+  [() => props.service, () => !!session.value, retry],
+  async ([, signedIn], _, cleanup) => {
+    options.value = undefined;
+    listError.value = "";
+    if (signedIn) return;
+    const controller = new AbortController();
+    cleanup(() => controller.abort());
+    try {
+      const list = await api<Provider[]>(
+        "account/providers",
+        null,
+        undefined,
+        controller.signal,
+      );
+      if (!controller.signal.aborted) options.value = list;
+    } catch (e) {
+      if (!controller.signal.aborted) listError.value = errorText(e);
+    }
+  },
+  { immediate: true },
+);
 const brokenAvatar = ref("");
 const editing = ref(false);
 watch(
@@ -161,7 +172,7 @@ onMounted(() => {
   <div ref="menu" class="account-menu">
     <button
       ref="trigger"
-      class="invite-link account-trigger"
+      class="account-trigger"
       :aria-expanded="open"
       :disabled="busy"
       @click="toggle"
@@ -176,6 +187,7 @@ onMounted(() => {
         />
         <template v-else>{{ Array.from(session.name)[0] }}</template>
       </span>
+      <UserRound v-else class="login-symbol" aria-hidden="true" />
       <span>{{ session ? session.name : "账号登录" }}</span>
     </button>
     <section v-if="open" class="account-panel" aria-label="账号">
@@ -317,44 +329,60 @@ onMounted(() => {
             {{ register ? "注册并登录" : "登录"
             }}<ArrowRight aria-hidden="true" />
           </button>
-          <button
-            type="button"
-            class="auth-switch"
-            :disabled="busy"
-            @click="
-              register = !register;
-              showPassword = false;
-              notice = undefined;
-            "
-          >
-            {{ register ? "已有账号，去登录" : "注册账号" }}
-          </button>
         </form>
-        <div
-          v-if="!session && (enabledProviders.length || listError)"
-          class="social-login"
-        >
-          <h4>其他登录方式</h4>
-          <p v-if="listError" role="alert">
-            {{ listError }}
-            <button type="button" @click="retry++">重新加载</button>
-          </p>
-          <div v-else class="providers">
+        <div v-if="!session" class="social-login">
+          <div class="social-heading">
+            <h4 v-if="!options || enabledProviders.length">其他登录方式</h4>
             <button
-              v-for="p in enabledProviders"
-              :key="p.id"
+              type="button"
+              class="auth-switch"
               :disabled="busy"
-              @click="run(() => startSocial(p.id))"
+              @click="
+                register = !register;
+                showPassword = false;
+                notice = undefined;
+              "
             >
-              <img
-                v-if="providerIcons[p.id]"
-                class="provider-icon"
-                :src="providerIcons[p.id]"
-                alt=""
-                width="22"
-                height="22"
-              />{{ p.name }}
+              {{ register ? "已有账号，去登录" : "注册账号" }}
             </button>
+          </div>
+          <div class="provider-row" :aria-busy="!options && !listError">
+            <div v-if="listError" class="provider-status" role="status">
+              登录方式加载失败
+              <button type="button" @click="retry++">重试</button>
+            </div>
+            <span v-else-if="!options" class="provider-status" role="status"
+              >加载中…</span
+            >
+            <span v-else-if="!enabledProviders.length" class="provider-status"
+              >当前仅支持账号密码登录</span
+            >
+            <div
+              v-else
+              class="providers"
+              role="group"
+              aria-label="其他登录方式"
+            >
+              <button
+                v-for="p in enabledProviders"
+                :key="p.id"
+                type="button"
+                :aria-label="p.name"
+                :title="`使用${p.name}登录`"
+                :disabled="busy"
+                @click="run(() => startSocial(p.id))"
+              >
+                <img
+                  v-if="providerIcons[p.id]"
+                  class="provider-icon"
+                  :src="providerIcons[p.id]"
+                  alt=""
+                  width="26"
+                  height="26"
+                />
+                <span v-else>{{ p.name }}</span>
+              </button>
+            </div>
           </div>
         </div>
         <button
@@ -371,6 +399,25 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.account-trigger {
+  min-height: 44px;
+  padding: 4px 6px;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  font-weight: 550;
+}
+.login-symbol {
+  width: 18px;
+  height: 18px;
+}
+.account-trigger:hover,
+.account-trigger[aria-expanded="true"] {
+  color: var(--accent);
+}
+
 .account-menu .account-panel {
   --button-ink: var(--on-accent, #251e31);
   width: min(352px, calc(100vw - 32px));
@@ -492,49 +539,66 @@ onMounted(() => {
   min-height: 36px;
 }
 .social-login {
-  margin-top: 12px;
+  margin-top: 18px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
 }
-.social-login h4 {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0 0 10px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--muted);
-}
-.social-login h4::before,
-.social-login h4::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--line);
-}
+.social-heading,
+.provider-row,
 .social-login .providers {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  align-items: center;
+}
+.social-heading {
+  justify-content: space-between;
+  min-height: 36px;
+}
+.social-heading h4 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.social-heading .auth-switch {
+  margin-left: auto;
+  padding-inline: 8px;
+}
+.provider-row {
+  min-height: 46px;
+  justify-content: center;
+}
+.social-login .providers {
+  justify-content: center;
+  gap: clamp(4px, 2vw, 16px);
 }
 .providers button {
-  flex: 1 1 44%;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 6px;
-  min-height: 42px;
-  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  height: 44px;
+  padding: 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
   color: var(--ink);
 }
 .provider-icon {
-  flex: none;
-  width: 22px;
-  height: 22px;
+  display: block;
+  width: 26px;
+  height: 26px;
   object-fit: contain;
 }
 .dark .provider-icon,
 .cinema-room .provider-icon {
-  background: white;
-  border-radius: 5px;
+  filter: brightness(1.18);
+}
+.provider-status {
+  color: var(--muted);
+  font-size: 13px;
+}
+.provider-status button {
+  min-height: 44px;
+  color: var(--accent);
 }
 .profile-card {
   margin: 0;
@@ -554,8 +618,8 @@ onMounted(() => {
   .password-eye:enabled:hover {
     color: var(--ink);
   }
-  .providers button:enabled:hover {
-    border-color: var(--accent);
+  .providers button:enabled:hover .provider-icon {
+    opacity: 0.8;
   }
 }
 </style>
