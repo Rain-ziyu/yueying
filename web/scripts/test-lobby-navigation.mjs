@@ -38,18 +38,10 @@ try {
 
   await page.getByText("正在获取房间…", { exact: true }).waitFor();
   await page.waitForFunction(() => pendingLists.length === 1);
-  const hasBackdrop = () =>
-    page
-      .locator(".directory")
-      .evaluate((el) =>
-        getComputedStyle(el, "::before").backgroundImage.includes("url("),
-      );
   await tab("我的房间").click();
-  assert.ok(await hasBackdrop());
   assert.ok(await page.evaluate(() => pendingLists[0].signal.aborted));
   const publicTab = page.getByRole("button", { name: "公开房间", exact: true });
   await publicTab.click();
-  assert.ok(await hasBackdrop());
   await page.getByText("正在获取房间…").waitFor();
   await page.waitForFunction(() => pendingLists.length === 2);
   await tab("观影大厅").click();
@@ -151,6 +143,51 @@ try {
   await page.waitForFunction(
     () => !document.documentElement.classList.contains("theme-reveal"),
   );
+  // Hide only the foreground when sampling the actual painted background.
+  // Its layout and the page scrollbar must still respond to the tab content.
+  const scene = page.locator(".lobby-scene");
+  const capture = () =>
+    scene.screenshot({
+      style:
+        ".lobby-view > :not(.lobby-scene) { visibility: hidden !important; }",
+    });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const width of [375, 1360]) {
+    await page.setViewportSize({ width, height: 800 });
+    let previous;
+    for (let i = 0; i < 2; i++) {
+      await tab("观影大厅").click();
+      await toggle.click();
+      const home = await capture();
+      if (previous)
+        assert.ok(!home.equals(previous), "day and night artwork differ");
+      previous = home;
+      await tab("我的房间").click();
+      assert.ok(
+        home.equals(await capture()),
+        "my rooms shifted the backdrop at " + width,
+      );
+      const count = await page.evaluate(() => pendingLists.length);
+      await tab("公开房间").click();
+      await page.waitForFunction((count) => pendingLists.length > count, count);
+      await page.evaluate(
+        (room) =>
+          pendingLists.at(-1).finish({
+            rooms: Array.from({ length: 60 }, (_, index) => ({
+              ...room,
+              invite: String(index).padStart(16, "0"),
+            })),
+            more: false,
+          }),
+        room,
+      );
+      await page.locator(".shelf .card").nth(59).waitFor();
+      assert.ok(
+        home.equals(await capture()),
+        "public rooms shifted the backdrop at " + width,
+      );
+    }
+  }
   console.log(
     "PASS: list loading and pagination allow navigation and ignore stale responses; mobile header and room actions fit",
   );

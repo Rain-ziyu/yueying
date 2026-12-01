@@ -439,7 +439,7 @@ onMounted(() => {
   padding: 19px 22px;
   background:
     linear-gradient(95deg, #18223cda, #1b26354d 70%, #13162245),
-    var(--art, var(--seaside-night)) 72% 66% / cover;
+    var(--art) 72% 66% / cover;
   color: white;
 }
 .account-cover h3 {

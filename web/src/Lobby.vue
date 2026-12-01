@@ -419,8 +419,8 @@ onMounted(() => {
 <template>
   <div
     ref="shell"
-    class="app-shell"
-    :class="[theme, mode, { dark, landscape: mode === 'home', directory: mode !== 'home' }]"
+    class="app-shell lobby-view"
+    :class="[theme, { dark, directory: mode !== 'home' }]"
   >
     <header class="wrap top">
       <button
@@ -463,6 +463,7 @@ onMounted(() => {
         <AccountMenu :service="service" />
       </div>
     </header>
+    <div class="lobby-scene" aria-hidden="true"></div>
     <main class="wrap motion-lobby" @pointermove.passive="lightCard">
       <section v-if="mode === 'home'" class="hero">
         <div class="hero-copy">

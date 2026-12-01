@@ -1,5 +1,4 @@
 :root {
-  --seaside-night: url("./art/seaside-night.webp");
   color-scheme: light;
   --paper: #f6f4ef;
   --card: #fffefa;
@@ -21,6 +20,9 @@
 }
 * {
   box-sizing: border-box;
+}
+html:has(.lobby-view) {
+  overflow-y: scroll;
 }
 body {
   margin: 0;
@@ -1451,8 +1453,7 @@ progress::-moz-progress-bar {
   --soft: #eae7f4;
   --accent: #51438d;
   --on-accent: white;
-  --art: url("./art/seaside-day.webp");
-  --hero-height: clamp(474px, 42vw, 660px);
+  --art: url("./art/lakeside-day.webp");
   --curve: 18px;
   min-height: 100dvh;
   background: var(--paper);
@@ -1485,7 +1486,7 @@ progress::-moz-progress-bar {
   --line: #45424d;
   --accent: #c8bcf6;
   --on-accent: #231d37;
-  --art: var(--seaside-night);
+  --art: url("./art/lakeside-night.webp");
   --soft: #393343;
 }
 .app-shell.dark.letter {
