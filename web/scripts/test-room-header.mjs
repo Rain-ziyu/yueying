@@ -22,16 +22,16 @@ try {
     });
     await page.route("**/api/v1/**", (route) => {
       const path = new URL(route.request().url()).pathname;
-      const data = path.endsWith("/room")
-        ? {
-            title,
-            listed: false,
-            self: { id: "owner", role: "owner", permissions: {} },
-          }
-        : path.endsWith("/account/me")
-          ? profile
-          : [];
-      return route.fulfill({ json: data });
+      const responses = {
+        "/api/v1/room": {
+          title,
+          listed: false,
+          self: { id: "owner", role: "owner", permissions: {} },
+        },
+        "/api/v1/account/me": profile,
+        "/api/v1/rooms": { rooms: [], more: false },
+      };
+      return route.fulfill({ json: responses[path] ?? [] });
     });
     await page.routeWebSocket("**/api/v1/live", () => {});
     await page.addInitScript(
