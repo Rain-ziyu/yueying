@@ -56,12 +56,13 @@ func TestSocialSubject(t *testing.T) {
 	b64 := base64.RawURLEncoding.EncodeToString
 	proof := strings.Repeat("a", 64)
 	avatarURL := "https://upfile-drcn.platform.hicloud.com/avatar.jpg"
+	alipayAvatar := "https://tfs.alipayobjects.com/avatar.jpg"
 	profileCalls := 0
 	fixtureSubject := "test-" + token()
 	socialClient.Transport = exchangeTransport(func(r *http.Request) (*http.Response, error) {
 		var result any
 		switch r.URL.Host {
-		case "upfile-drcn.platform.hicloud.com":
+		case "upfile-drcn.platform.hicloud.com", "tfs.alipayobjects.com":
 			var img bytes.Buffer
 			if err := jpeg.Encode(&img, image.NewRGBA(image.Rect(0, 0, 16, 16)), nil); err != nil {
 				t.Fatal(err)
@@ -79,11 +80,24 @@ func TestSocialSubject(t *testing.T) {
 			}
 			result = map[string]string{"access_token": "fixture", "openid": "subject"}
 		case "openapi.alipay.com":
-			if r.ParseForm() != nil || r.Form.Get("method") != "alipay.system.oauth.token" || r.Form.Get("sign") == "" {
+			if r.ParseForm() != nil || r.Form.Get("sign") == "" {
 				t.Fatal("missing signed request")
 			}
-			payload := `{"access_token":"fixture","open_id":"subject"}`
-			result = map[string]any{"alipay_system_oauth_token_response": json.RawMessage(payload), "sign": base64.StdEncoding.EncodeToString(sign(payload))}
+			method := r.Form.Get("method")
+			var payload string
+			switch method {
+			case "alipay.system.oauth.token":
+				payload = fmt.Sprintf(`{"access_token":"fixture","open_id":"%s"}`, fixtureSubject)
+			case "alipay.user.info.share":
+				if r.Form.Get("auth_token") != "fixture" {
+					t.Fatal("missing Alipay user authorization")
+				}
+				profileCalls++
+				payload = fmt.Sprintf(`{"code":"10000","nick_name":"月下","avatar":"%s"}`, alipayAvatar)
+			default:
+				t.Fatal("unexpected Alipay method")
+			}
+			result = map[string]any{strings.ReplaceAll(method, ".", "_") + "_response": json.RawMessage(payload), "sign": base64.StdEncoding.EncodeToString(sign(payload))}
 		case "oauth-login.cloud.huawei.com":
 			if strings.HasSuffix(r.URL.Path, "/certs") {
 				result = map[string]any{"keys": []map[string]string{{"kid": "test", "alg": "RS256", "kty": "RSA", "n": b64(key.N.Bytes()), "e": b64(big.NewInt(int64(key.E)).Bytes())}}}
@@ -113,23 +127,29 @@ func TestSocialSubject(t *testing.T) {
 			}
 			got, err := p.identify(context.Background(), "code", proof)
 			want := "subject"
-			if p.key == "huawei" {
+			if p.key == "huawei" || p.key == "alipay" {
 				want = fixtureSubject
 			}
 			if err != nil || got.Subject != want {
 				t.Fatalf("subject=%q err=%v", got.Subject, err)
 			}
 			if p.key == "huawei" {
-				got = huaweiProfile(context.Background(), got.Subject, got.accessToken)
-				if got.Name != "月下" || got.Avatar != avatarURL || !strings.Contains(p.scope, "profile") {
-					t.Fatal("missing Huawei profile")
-				}
 				if _, err = p.identify(context.Background(), "code", "different"); err == nil {
 					t.Fatal("wrong PKCE verifier accepted")
 				}
+			}
+			if p.key == "huawei" || p.key == "alipay" {
+				got, err = got.loadProfile(context.Background())
+				wantAvatar, wantScope := avatarURL, "openid profile"
+				if p.key == "alipay" {
+					wantAvatar, wantScope = alipayAvatar, "auth_user"
+				}
+				if err != nil || got.Name != "月下" || got.Avatar != wantAvatar || p.scope != wantScope || !strings.HasPrefix(importProviderAvatar(context.Background(), p.key, got.Avatar), avatarPrefix) {
+					t.Fatal("missing authorized profile or avatar")
+				}
 				t.Run("profile survives next login", func(t *testing.T) {
 					before := profileCalls
-					testOwnedProfile(t, proof)
+					testOwnedProfile(t, p.key, proof)
 					if profileCalls != before+1 {
 						t.Fatal("provider profile must be fetched only once")
 					}
@@ -139,7 +159,7 @@ func TestSocialSubject(t *testing.T) {
 	}
 }
 
-func testOwnedProfile(t *testing.T, proof string) {
+func testOwnedProfile(t *testing.T, provider, proof string) {
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("requires disposable PostgreSQL")
@@ -177,7 +197,7 @@ func testOwnedProfile(t *testing.T, proof string) {
 		return data
 	}
 	login := func() map[string]string {
-		state := call("oauth/start", "", map[string]string{"provider": "huawei", "challenge": hash(proof)}, 200)["state"]
+		state := call("oauth/start", "", map[string]string{"provider": provider, "challenge": hash(proof)}, 200)["state"]
 		return call("oauth/finish", "", map[string]string{"state": state, "code": "code", "verifier": proof}, 200)
 	}
 	first := login()

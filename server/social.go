@@ -24,7 +24,7 @@ type platform struct{ key, label, authorize, tokenURL, scope string }
 var platforms = []platform{
 	{"wechat", "微信", "https://open.weixin.qq.com/connect/qrconnect", "https://api.weixin.qq.com/sns/oauth2/access_token", "snsapi_login"},
 	{"qq", "QQ", "https://graph.qq.com/oauth2.0/authorize", "https://graph.qq.com/oauth2.0/token", "get_user_info"},
-	{"alipay", "支付宝", "https://openauth.alipay.com/oauth2/publicAppAuthorize.htm", "", "auth_base"},
+	{"alipay", "支付宝", "https://openauth.alipay.com/oauth2/publicAppAuthorize.htm", "", "auth_user"},
 	{"huawei", "华为账号", "https://oauth-login.cloud.huawei.com/oauth2/v3/authorize", "https://oauth-login.cloud.huawei.com/oauth2/v3/token", "openid profile"},
 }
 
@@ -116,7 +116,7 @@ var huaweiKeys = oidc.NewRemoteKeySet(oidc.ClientContext(context.Background(), s
 
 type identityProfile struct {
 	Subject     string
-	accessToken string
+	loadProfile func(context.Context) (identityProfile, error)
 	Name        string
 	Avatar      string
 }
@@ -159,13 +159,20 @@ func (p platform) identify(c context.Context, code, proof string) (identityProfi
 		if e != nil || result == nil || result.AccessToken == "" {
 			return identityProfile{}, rejected
 		}
-		if result.OpenId != "" {
-			return identityProfile{Subject: result.OpenId}, nil
+		subject := result.OpenId
+		if subject == "" {
+			subject = result.UserId
 		}
-		if result.UserId != "" {
-			return identityProfile{Subject: result.UserId}, nil
+		if subject == "" {
+			return identityProfile{}, rejected
 		}
-		return identityProfile{}, rejected
+		return identityProfile{Subject: subject, loadProfile: func(ctx context.Context) (identityProfile, error) {
+			info, err := client.UserInfoShare(ctx, alipay.UserInfoShare{AuthToken: result.AccessToken})
+			if err != nil || info == nil || info.IsFailure() {
+				return identityProfile{}, fault{502, "暂时无法获取支付宝授权资料，请重新登录"}
+			}
+			return identityProfile{Subject: subject, Name: info.NickName, Avatar: info.Avatar}, nil
+		}}, nil
 	}
 	q := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "client_id": {p.config("APP_ID")}, "client_secret": {p.config("APP_SECRET")}, "redirect_uri": {os.Getenv("LOGIN_CALLBACK_URL")}}
 	var req *http.Request
@@ -225,7 +232,9 @@ func (p platform) identify(c context.Context, code, proof string) (identityProfi
 		if id.Subject == "" {
 			return identityProfile{}, bad("华为身份令牌缺少用户标识")
 		}
-		return identityProfile{Subject: id.Subject, accessToken: result.Token}, nil
+		return identityProfile{Subject: id.Subject, loadProfile: func(ctx context.Context) (identityProfile, error) {
+			return huaweiProfile(ctx, id.Subject, result.Token), nil
+		}}, nil
 	}
 	if result.OpenID == "" {
 		return identityProfile{}, rejected
@@ -272,15 +281,18 @@ func (a *app) socialFinish(w http.ResponseWriter, r *http.Request, _ identity) e
 		return e
 	}
 	// Profile access is needed only for registration. Keep provider HTTP calls outside the transaction.
-	if key == "huawei" && session == nil {
+	if profile.loadProfile != nil && session == nil {
 		var existing bool
 		e = a.db.QueryRow(c, "select exists(select 1 from social_identities where provider=$1 and app_id=$2 and subject=$3)", key, p.config("APP_ID"), profile.Subject).Scan(&existing)
 		if e != nil {
 			return e
 		}
 		if !existing {
-			profile = huaweiProfile(c, profile.Subject, profile.accessToken)
-			profile.Avatar = importHuaweiAvatar(c, profile.Avatar)
+			profile, e = profile.loadProfile(c)
+			if e != nil {
+				return e
+			}
+			profile.Avatar = importProviderAvatar(c, key, profile.Avatar)
 		}
 	}
 	tx, e := a.db.Begin(c)

@@ -46,13 +46,25 @@ func avatarThumbnail(data []byte, maxSide int) (string, error) {
 	return avatarPrefix + base64.StdEncoding.EncodeToString(buf.Bytes()), nil
 }
 
-func importHuaweiAvatar(ctx context.Context, raw string) string {
+var avatarDomains = map[string][]string{
+	"huawei": {".hicloud.com", ".huawei.com", ".dbankcdn.com", ".dbankcdn.cn"},
+	"alipay": {".alipayobjects.com", ".alipay.com"},
+}
+
+func importProviderAvatar(ctx context.Context, provider, raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" {
 		return ""
 	}
 	host := strings.ToLower(u.Hostname())
-	if !strings.HasSuffix(host, ".hicloud.com") && !strings.HasSuffix(host, ".huawei.com") && !strings.HasSuffix(host, ".dbankcdn.com") && !strings.HasSuffix(host, ".dbankcdn.cn") {
+	allowed := false
+	for _, suffix := range avatarDomains[provider] {
+		if strings.HasSuffix(host, suffix) {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
 		return ""
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
