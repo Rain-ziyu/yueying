@@ -1,0 +1,71 @@
+// Run against a local frontend. Hold list requests until after the user navigates.
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+
+const browser = await chromium.launch(
+  process.env.CHROME_BIN
+    ? { executablePath: process.env.CHROME_BIN }
+    : { channel: "chrome" },
+);
+
+try {
+  const page = await browser.newPage();
+  await page.addInitScript(() => {
+    const fetch = window.fetch.bind(window);
+    window.pendingLists = [];
+    window.fetch = (url, init) => {
+      const path = new URL(url, location.href).pathname;
+      if (path !== "/api/v1/rooms" || init?.method !== "GET")
+        return fetch(url, init);
+      // Resolve even after abort to exercise late responses and stale errors.
+      return new Promise((resolve) =>
+        window.pendingLists.push({
+          signal: init.signal,
+          finish: (body, status = 200) =>
+            resolve(Response.json(body, { status })),
+        }),
+      );
+    };
+  });
+  await page.goto(process.env.TEST_WEB_URL || "http://localhost:5173");
+  const nav = page.getByRole("navigation", { name: "房间导航" });
+  const tab = (name) => nav.getByRole("button", { name, exact: true });
+  const room = { title: "当前列表", invite: "new" };
+
+  await tab("公开大厅").click();
+  await page.getByText("正在加载…", { exact: true }).waitFor();
+  assert.equal(await nav.locator("button:disabled").count(), 0);
+  await tab("加入房间").click();
+  await page.getByLabel("房间码", { exact: true }).waitFor();
+  assert.ok(await page.evaluate(() => pendingLists[0].signal.aborted));
+  await tab("我的房间").click();
+  await page.getByText("暂无房间。", { exact: true }).waitFor();
+  await tab("创建房间").click();
+  await page.getByLabel("房间名称", { exact: true }).waitFor();
+
+  await tab("公开大厅").click();
+  await page.evaluate(
+    (room) => pendingLists[1].finish({ rooms: [room], more: true }),
+    room,
+  );
+  await page.getByRole("button", { name: "加载更多" }).click();
+  await page.evaluate(() => pendingLists[0].finish({ rooms: [], more: false }));
+  assert.ok(await page.getByRole("button", { name: "加载更多" }).isDisabled());
+  await tab("创建房间").click();
+  await page.evaluate(() => pendingLists[2].finish("过期的分页请求", 503));
+  assert.equal(
+    await page.getByText("过期的分页请求", { exact: false }).count(),
+    0,
+  );
+  assert.ok(
+    await page
+      .locator(".entry-form")
+      .getByRole("button", { name: "创建房间" })
+      .isEnabled(),
+  );
+  console.log(
+    "PASS: list loading and pagination allow navigation and ignore stale responses",
+  );
+} finally {
+  await browser.close();
+}

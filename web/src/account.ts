@@ -70,12 +70,17 @@ export function setSession(value: Login | null) {
   else localStorage.removeItem(sessionKey());
   session.value = value;
 }
-export async function accountApi<T>(path: string, data?: unknown) {
+export async function accountApi<T>(
+  path: string,
+  data?: unknown,
+  signal?: AbortSignal,
+) {
   const current = readSession();
   try {
-    return await api<T>(path, current, data);
+    return await api<T>(path, current, data, signal);
   } catch (e) {
     if (
+      !signal?.aborted &&
       e instanceof Error &&
       e.message.trim() === "请重新登录账号" &&
       current?.token === readSession()?.token

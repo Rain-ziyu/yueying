@@ -10,6 +10,7 @@
     "ios": "npm run build && cap sync ios",
     "desktop": "tauri build",
     "harmony": "npm run build && node scripts/harmony.mjs",
+    "test:lobby": "node scripts/test-lobby-navigation.mjs",
     "test:call": "node scripts/test-room-call.mjs"
   },
   "dependencies": {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, watch } from "vue";
+import { ref, onMounted, onBeforeUnmount, watch } from "vue";
 import { ArrowRight } from "@lucide/vue";
 import { api, configureEndpoint, endpoint, type Member } from "./api";
 import { session, accountApi, accountJoin } from "./account";
@@ -21,7 +21,8 @@ const tabs = [
 const name = ref(""),
   title = ref(""),
   listed = ref(false),
-  busy = ref(false),
+  submitting = ref(false),
+  loadingList = ref(false),
   serverUrl = ref(endpoint);
 const configurable = !import.meta.env.VITE_API_URL;
 const publicRooms = ref<{ title: string; invite: string }[]>([]),
@@ -29,46 +30,46 @@ const publicRooms = ref<{ title: string; invite: string }[]>([]),
 type Card = { title: string; invite: string; owner: boolean; name: string };
 const cloud = ref<Card[]>([]),
   guests = ref<ReturnType<typeof guestRooms>>([]);
-let listVersion = 0;
-async function loadMine() {
-  const version = ++listVersion;
+let listRequest: AbortController | undefined;
+function cancelList() {
+  listRequest?.abort();
+  listRequest = undefined;
+  loadingList.value = false;
+}
+onBeforeUnmount(cancelList);
+
+async function loadMine(signal: AbortSignal) {
   cloud.value = [];
   guests.value = [];
-  busy.value = true;
-  try {
-    const saved = guestRooms();
-    const cards = session.value
-      ? await accountApi<Card[]>("account/rooms")
-      : [];
-    const verified = [] as typeof saved;
-    for (let i = 0; i < saved.length; i += 100) {
-      const batch = saved.slice(i, i + 100);
-      const rows = await api<Card[]>("account/guests", null, {
-        tokens: batch.map((g) => g.member.token),
-      });
-      for (const room of batch) {
-        const card = rows.find((v) => v.invite === room.member.invite);
-        if (card) verified.push({ ...room, title: card.title });
-        else forget(room.member.invite);
-      }
+  const saved = guestRooms();
+  const cards = session.value
+    ? await accountApi<Card[]>("account/rooms", undefined, signal)
+    : [];
+  const verified = [] as typeof saved;
+  for (let i = 0; i < saved.length; i += 100) {
+    const batch = saved.slice(i, i + 100);
+    const rows = await api<Card[]>(
+      "account/guests",
+      null,
+      { tokens: batch.map((g) => g.member.token) },
+      signal,
+    );
+    if (signal.aborted) return;
+    for (const room of batch) {
+      const card = rows.find((v) => v.invite === room.member.invite);
+      if (card) verified.push({ ...room, title: card.title });
+      else forget(room.member.invite);
     }
-    if (version === listVersion) {
-      cloud.value = cards;
-      guests.value = verified.filter(
-        (g) => session.value || g.role === "owner",
-      );
-    }
-  } catch (e) {
-    emit("error", e);
-  } finally {
-    if (version === listVersion) busy.value = false;
   }
+  if (signal.aborted) return;
+  cloud.value = cards;
+  guests.value = verified.filter((g) => session.value || g.role === "owner");
 }
 async function bind(g: ReturnType<typeof guestRooms>[number]) {
   try {
     await accountApi("account/claim", { guest: g.member.token });
     forget(g.member.invite);
-    await loadMine();
+    if (tab.value === "mine") await loadList();
   } catch (e) {
     emit("error", e);
   }
@@ -87,35 +88,48 @@ watch(session, () => {
     tab.value = "join";
   }
   name.value = session.value?.name || "";
-  if (tab.value === "mine") loadMine();
+  if (tab.value === "mine") loadList();
 });
 
-async function browse(append = false) {
-  busy.value = true;
+async function browse(append: boolean, signal: AbortSignal) {
+  configureEndpoint(serverUrl.value);
+  const last = append ? publicRooms.value.at(-1)?.invite : "";
+  const res = await api<{ rooms: typeof publicRooms.value; more: boolean }>(
+    "rooms" + (last ? "?after=" + encodeURIComponent(last) : ""),
+    null,
+    undefined,
+    signal,
+  );
+  if (signal.aborted) return;
+  publicRooms.value = append ? [...publicRooms.value, ...res.rooms] : res.rooms;
+  more.value = res.more;
+}
+async function loadList(append = false) {
+  cancelList();
+  if (tab.value !== "browse" && tab.value !== "mine") return;
+  const request = new AbortController();
+  listRequest = request;
+  loadingList.value = true;
   try {
-    configureEndpoint(serverUrl.value);
-    const last = append ? publicRooms.value.at(-1)?.invite : "";
-    const res = await api<{ rooms: typeof publicRooms.value; more: boolean }>(
-      "rooms" + (last ? "?after=" + encodeURIComponent(last) : ""),
-    );
-    publicRooms.value = append
-      ? [...publicRooms.value, ...res.rooms]
-      : res.rooms;
-    more.value = res.more;
+    if (tab.value === "browse") await browse(append, request.signal);
+    else await loadMine(request.signal);
   } catch (e) {
-    emit("error", e);
+    if (!request.signal.aborted) emit("error", e);
   } finally {
-    busy.value = false;
+    if (listRequest === request) {
+      listRequest = undefined;
+      loadingList.value = false;
+    }
   }
 }
+watch(tab, () => loadList(), { flush: "sync" });
 function switchTab(t: typeof tab.value) {
-  tab.value = t;
-  if (t === "browse") browse();
-  if (t === "mine") loadMine();
+  if (t !== tab.value) tab.value = t;
+  else if (!loadingList.value) loadList();
 }
 async function submit() {
-  if (busy.value) return;
-  busy.value = true;
+  if (submitting.value) return;
+  submitting.value = true;
   try {
     configureEndpoint(serverUrl.value);
     const joining = tab.value === "join",
@@ -147,7 +161,7 @@ async function submit() {
   } catch (e) {
     emit("error", e);
   } finally {
-    busy.value = false;
+    submitting.value = false;
   }
 }
 function pick(code: string) {
@@ -174,7 +188,7 @@ onMounted(() => {
           v-for="t in tabs"
           :key="t.id"
           :aria-current="t.id === tab ? 'page' : undefined"
-          :disabled="busy"
+          :disabled="submitting"
           @click="switchTab(t.id)"
         >
           {{ t.label }}
@@ -220,13 +234,13 @@ onMounted(() => {
             >月映服务地址<input v-model="serverUrl" type="url" required
           /></label>
         </details>
-        <button class="primary" :disabled="busy">
+        <button class="primary" :disabled="submitting">
           {{ tab === "create" ? "创建房间" : "加入房间" }}<ArrowRight />
         </button>
       </form>
       <template v-else-if="tab === 'browse'"
         ><p v-if="!publicRooms.length">
-          {{ busy ? "正在加载…" : "暂无公开房间" }}
+          {{ loadingList ? "正在加载…" : "暂无公开房间" }}
         </p>
         <button
           class="room-row"
@@ -235,12 +249,12 @@ onMounted(() => {
           @click="pick(r.invite)"
         >
           {{ r.title }}<span>加入 →</span></button
-        ><button v-if="more" :disabled="busy" @click="browse(true)">
+        ><button v-if="more" :disabled="loadingList" @click="loadList(true)">
           加载更多
         </button></template
       >
       <template v-else>
-        <p v-if="busy">正在读取云端房间…</p>
+        <p v-if="loadingList">正在读取云端房间…</p>
         <p v-else-if="!guests.length && !cloud.length">暂无房间。</p>
         <button
           class="room-row"
