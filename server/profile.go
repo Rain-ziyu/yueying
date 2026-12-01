@@ -47,6 +47,7 @@ func avatarThumbnail(data []byte, maxSide int) (string, error) {
 }
 
 var avatarDomains = map[string][]string{
+	"qq":     {".qlogo.cn"},
 	"huawei": {".hicloud.com", ".huawei.com", ".dbankcdn.com", ".dbankcdn.cn"},
 	"alipay": {".alipayobjects.com", ".alipay.com"},
 }

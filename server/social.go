@@ -245,6 +245,9 @@ func (p platform) identify(c context.Context, code, proof string) (identityProfi
 			return huaweiProfile(ctx, id.Subject, result.Token), nil
 		}}, nil
 	}
+	if p.key == "qq" {
+		return qqIdentity(c, p.config("APP_ID"), result.Token, result.OpenID)
+	}
 	if result.OpenID == "" {
 		return identityProfile{}, rejected
 	}

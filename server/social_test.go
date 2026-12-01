@@ -57,12 +57,13 @@ func TestSocialSubject(t *testing.T) {
 	proof := strings.Repeat("a", 64)
 	avatarURL := "https://upfile-drcn.platform.hicloud.com/avatar.jpg"
 	alipayAvatar := "https://tfs.alipayobjects.com/avatar.jpg"
+	qqAvatar := "https://thirdqq.qlogo.cn/test"
 	profileCalls := 0
 	fixtureSubject := "test-" + token()
 	socialClient.Transport = exchangeTransport(func(r *http.Request) (*http.Response, error) {
 		var result any
 		switch r.URL.Host {
-		case "upfile-drcn.platform.hicloud.com", "tfs.alipayobjects.com":
+		case "upfile-drcn.platform.hicloud.com", "tfs.alipayobjects.com", "thirdqq.qlogo.cn":
 			var img bytes.Buffer
 			if err := jpeg.Encode(&img, image.NewRGBA(image.Rect(0, 0, 16, 16)), nil); err != nil {
 				t.Fatal(err)
@@ -74,7 +75,29 @@ func TestSocialSubject(t *testing.T) {
 				t.Fatal("missing Huawei profile request parameters")
 			}
 			result = map[string]string{"openID": fixtureSubject, "displayName": "月下", "headPictureURL": avatarURL}
-		case "api.weixin.qq.com", "graph.qq.com":
+		case "graph.qq.com":
+			q := r.URL.Query()
+			switch r.URL.Path {
+			case "/oauth2.0/token":
+				if q.Get("code") != "code" {
+					t.Fatal("missing QQ code")
+				}
+				result = map[string]string{"access_token": "fixture"}
+			case "/oauth2.0/me":
+				if q.Get("access_token") != "fixture" || q.Get("fmt") != "json" {
+					t.Fatal("invalid QQ identity request")
+				}
+				result = map[string]string{"client_id": "client", "openid": fixtureSubject}
+			case "/user/get_user_info":
+				if q.Get("access_token") != "fixture" || q.Get("oauth_consumer_key") != "client" || q.Get("openid") != fixtureSubject {
+					t.Fatal("invalid QQ profile request")
+				}
+				profileCalls++
+				result = map[string]any{"ret": 0, "nickname": "月下", "figureurl_qq_1": "http://thirdqq.qlogo.cn/test"}
+			default:
+				t.Fatal("unexpected QQ endpoint")
+			}
+		case "api.weixin.qq.com":
 			if r.URL.Query().Get("code") != "code" {
 				t.Fatal("missing code")
 			}
@@ -127,7 +150,7 @@ func TestSocialSubject(t *testing.T) {
 			}
 			got, err := p.identify(context.Background(), "code", proof)
 			want := "subject"
-			if p.key == "huawei" || p.key == "alipay" {
+			if p.key == "huawei" || p.key == "alipay" || p.key == "qq" {
 				want = fixtureSubject
 			}
 			if err != nil || got.Subject != want {
@@ -138,9 +161,12 @@ func TestSocialSubject(t *testing.T) {
 					t.Fatal("wrong PKCE verifier accepted")
 				}
 			}
-			if p.key == "huawei" || p.key == "alipay" {
+			if p.key == "huawei" || p.key == "alipay" || p.key == "qq" {
 				got, err = got.loadProfile(context.Background())
 				wantAvatar, wantScope := avatarURL, "openid profile"
+				if p.key == "qq" {
+					wantAvatar, wantScope = qqAvatar, "get_user_info"
+				}
 				if p.key == "alipay" {
 					wantAvatar, wantScope = alipayAvatar, "auth_user"
 				}
