@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { ArrowRight, Moon, Plus, Settings, Sun } from "@lucide/vue";
 import { api, endpoint, configureEndpoint, type Member } from "./api";
 import AccountMenu from "./AccountMenu.vue";
 import { accountApi, accountJoin, session, readSession } from "./account";
@@ -381,10 +382,16 @@ onMounted(() => {
         >
           观影大厅</button
         ><button
-          :aria-current="mode !== 'home' ? 'page' : undefined"
+          :aria-current="mode === 'mine' ? 'page' : undefined"
           @click="mode = 'mine'"
         >
           我的房间
+        </button>
+        <button
+          :aria-current="mode === 'public' ? 'page' : undefined"
+          @click="mode = 'public'"
+        >
+          公开房间
         </button>
       </nav>
 
@@ -394,7 +401,10 @@ onMounted(() => {
           :aria-label="dark ? '切换日间模式' : '切换夜间模式'"
           @click="appearance"
         >
-          {{ dark ? "☀" : "☾" }}
+          <Sun v-if="dark" aria-hidden="true" /><Moon
+            v-else
+            aria-hidden="true"
+          />
         </button>
         <button
           class="icon-btn"
@@ -402,7 +412,7 @@ onMounted(() => {
           :disabled="busy"
           @click="settings"
         >
-          ⚙
+          <Settings aria-hidden="true" />
         </button>
         <AccountMenu />
       </div>
@@ -439,21 +449,21 @@ onMounted(() => {
             </p>
             <div class="actions">
               <button class="primary" :disabled="busy">
-                {{ busy ? "正在连接…" : "加入房间　→" }}</button
-              ><button type="button" :disabled="busy" @click="create">
-                ＋ 创建房间
+                {{ busy ? "正在连接…" : "加入房间" }}
+                <ArrowRight aria-hidden="true" />
+              </button>
+              <button
+                class="secondary"
+                type="button"
+                :disabled="busy"
+                @click="create"
+              >
+                <Plus aria-hidden="true" />创建房间
               </button>
             </div>
           </form>
         </div>
       </section>
-      <div v-if="mode !== 'home'" class="actions directory-tabs">
-        <button :aria-pressed="mode === 'mine'" @click="mode = 'mine'">
-          我的房间</button
-        ><button :aria-pressed="mode === 'public'" @click="mode = 'public'">
-          公开房间
-        </button>
-      </div>
       <p v-if="codeError && mode !== 'home'" role="alert" class="inline-error">
         {{ codeError }}
       </p>

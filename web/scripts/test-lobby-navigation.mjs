@@ -66,8 +66,33 @@ try {
     await page.getByText("过期的分页请求", { exact: false }).count(),
     0,
   );
+  await tab("观影大厅").click();
+  for (const width of [320, 360, 390, 430]) {
+    await page.setViewportSize({ width, height: 800 });
+    const brand = await page
+      .getByRole("button", { name: "月映，返回观影大厅" })
+      .boundingBox();
+    const navigation = await nav.boundingBox();
+    assert.ok(
+      navigation.y >= brand.y + brand.height,
+      `navigation at ${width}px`,
+    );
+    const join = await page
+      .getByRole("button", { name: "加入房间", exact: true })
+      .boundingBox();
+    const create = await page
+      .getByRole("button", { name: "创建房间", exact: true })
+      .boundingBox();
+    assert.equal(join.y, create.y);
+    assert.equal(join.height, create.height);
+    assert.ok(join.height >= 44 && create.x >= join.x + join.width);
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+      width,
+    );
+  }
   console.log(
-    "PASS: list loading and pagination allow navigation and ignore stale responses",
+    "PASS: list loading and pagination allow navigation and ignore stale responses; mobile header and room actions fit",
   );
 } finally {
   await browser.close();
