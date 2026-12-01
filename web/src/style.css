@@ -827,28 +827,12 @@ progress::-moz-progress-bar {
   .room-code {
     margin-left: 0;
   }
-  .room-head h1 {
-    flex: 1;
-  }
-  .room-head .connection {
-    margin-right: 0;
-  }
   .room-code {
     flex-basis: auto;
-  }
-  .room-head {
-    display: grid;
-    grid-template-columns: 1fr auto;
   }
   .room-code {
     grid-column: 1/-1;
     justify-self: start;
-  }
-  .mast-label {
-    padding-left: 12px;
-  }
-  .bar {
-    gap: 12px;
   }
   .time {
     font-size: 11px;
@@ -1219,8 +1203,22 @@ progress::-moz-progress-bar {
   position: relative;
   margin-left: auto;
 }
-.bar .account-menu + .exit {
-  margin-left: 0;
+.room-account-actions {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  margin-inline-start: auto;
+  min-width: 0;
+}
+.room-account-actions .exit,
+.room-account-actions .account-menu {
+  margin: 0;
+}
+.mast .brand,
+.mast-label,
+.room-account-actions .account-trigger,
+.room-account-actions .exit {
+  white-space: nowrap;
 }
 .account-panel {
   position: absolute;
@@ -1358,6 +1356,64 @@ progress::-moz-progress-bar {
     right: 12px;
     max-height: calc(100dvh - 70px);
     overflow-y: auto;
+  }
+}
+@media (max-width: 680px) {
+  .mast {
+    position: relative;
+  }
+  .mast .bar {
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    padding-block: 5px;
+  }
+  .mast-label {
+    display: none;
+  }
+  .mast .brand {
+    flex: none;
+    gap: 6px;
+  }
+  .mast .brand strong {
+    font-size: 1.4rem;
+  }
+  .room-account-actions {
+    max-width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px 8px;
+  }
+  .room-account-actions .account-menu {
+    position: static;
+    min-width: 0;
+  }
+  .room-account-actions .exit,
+  .room-account-actions .account-trigger {
+    min-height: 44px;
+    font-size: 0.9rem;
+  }
+  .room-account-actions .account-trigger {
+    max-width: 100%;
+    gap: 5px;
+  }
+  .room-account-actions .profile-avatar + span {
+    max-width: min(6em, 17vw);
+  }
+  .room-account-actions .account-panel {
+    position: absolute;
+    top: 100%;
+    right: 16px;
+    width: min(310px, calc(100% - 32px));
+    max-height: 65dvh;
+    overflow-y: auto;
+  }
+  .room-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: baseline;
+  }
+  .room-head .connection {
+    white-space: nowrap;
   }
 }
 .controls input::-webkit-slider-runnable-track {

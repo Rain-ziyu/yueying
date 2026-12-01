@@ -1,0 +1,149 @@
+// Exercise the restored-room screen while the live connection is still pending.
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+
+const browser = await chromium.launch(
+  process.env.CHROME_BIN
+    ? { executablePath: process.env.CHROME_BIN }
+    : { channel: "chrome" },
+);
+const title = "周末一起看电影".repeat(6);
+const profile = {
+  id: "demo",
+  name: "名字很长的观影伙伴".repeat(3),
+  token: "test",
+};
+try {
+  for (const signedIn of [false, true]) {
+    const page = await browser.newPage({
+      isMobile: true,
+      hasTouch: true,
+      viewport: { width: 360, height: 800 },
+    });
+    await page.route("**/api/v1/**", (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const data = path.endsWith("/room")
+        ? {
+            title,
+            listed: false,
+            self: { id: "owner", role: "owner", permissions: {} },
+          }
+        : path.endsWith("/account/me")
+          ? profile
+          : [];
+      return route.fulfill({ json: data });
+    });
+    await page.routeWebSocket("**/api/v1/live", () => {});
+    await page.addInitScript(
+      ({ signedIn, profile, api }) => {
+        if (signedIn)
+          localStorage.setItem(
+            "yueying-account:" + api,
+            JSON.stringify(profile),
+          );
+        sessionStorage.setItem(
+          "member",
+          JSON.stringify({
+            token: "room-test",
+            name: "房主",
+            invite: "0123456789abcdef",
+            room: "test",
+          }),
+        );
+      },
+      {
+        signedIn,
+        profile,
+        api: process.env.TEST_API_URL || "http://localhost:8080",
+      },
+    );
+    await page.goto(process.env.TEST_WEB_URL || "http://localhost:5173");
+    await page.getByRole("heading", { name: title }).waitFor();
+    const header = page.getByRole("banner");
+    const account = header.getByRole("button", {
+      name: signedIn ? profile.name : "账号登录",
+    });
+    const leave = header.getByRole("button", { name: "离开房间" });
+    for (const width of [320, 360, 390, 430, 680, 768, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      for (const scale of [1, 1.5, 2]) {
+        await page.evaluate(
+          (scale) =>
+            (document.documentElement.style.fontSize = 15 * scale + "px"),
+          scale,
+        );
+        const bounds = await header.evaluate((header) => {
+          const textBoxes = [
+            ".brand strong",
+            ".account-trigger span:last-child",
+            ".exit",
+          ].map((selector) => {
+            const el = header.querySelector(selector);
+            const node = [...el.childNodes].find(
+              (n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim(),
+            );
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            return [...range.getClientRects()].filter((rect) => rect.width);
+          });
+          const controls = [".brand", ".account-trigger", ".exit"].map((s) =>
+            header.querySelector(s).getBoundingClientRect(),
+          );
+          const overlaps = controls.some((a, i) =>
+            controls
+              .slice(i + 1)
+              .some(
+                (b) =>
+                  a.left < b.right &&
+                  b.left < a.right &&
+                  a.top < b.bottom &&
+                  b.top < a.bottom,
+              ),
+          );
+          return {
+            lines: textBoxes.map(
+              (rects) => new Set(rects.map((r) => Math.round(r.y))).size,
+            ),
+            inView: controls.every(
+              (b) => b.x >= 0 && b.right <= innerWidth && b.width > 0,
+            ),
+            singleRow: controls.every(
+              (b) => b.top < controls[0].bottom && b.bottom > controls[0].top,
+            ),
+            overlaps,
+            pageWidth: document.documentElement.scrollWidth,
+          };
+        });
+        const state = JSON.stringify({ signedIn, width, scale, bounds });
+        assert.deepEqual(bounds.lines, [1, 1, 1], state);
+        assert.ok(
+          bounds.inView && !bounds.overlaps && bounds.pageWidth <= width,
+          state,
+        );
+        if (scale === 1 && width === 360) assert.ok(bounds.singleRow, state);
+      }
+    }
+    await page.setViewportSize({ width: 320, height: 800 });
+    await account.click();
+    const panel = page.getByRole("region", { name: "账号", exact: true });
+    const rect = await panel.boundingBox();
+    const bar = await header.boundingBox();
+    assert.ok(
+      rect.x >= 0 &&
+        rect.x + rect.width <= 320 &&
+        rect.y >= bar.y + bar.height - 1,
+    );
+    await account.click();
+    await page.getByRole("button", { name: "邀请朋友" }).click();
+    await page.getByRole("dialog", { name: "邀请朋友" }).waitFor();
+    await page.getByRole("button", { name: "关闭", exact: true }).click();
+    await leave.click();
+    await page.getByRole("navigation", { name: "主导航" }).waitFor();
+    await page.close();
+  }
+  console.log(
+    "PASS room header layout, scaled text, profile, invitation and exit",
+  );
+} finally {
+  await browser.close();
+}

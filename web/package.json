@@ -11,6 +11,7 @@
     "desktop": "tauri build",
     "harmony": "npm run build && node scripts/harmony.mjs",
     "test:lobby": "node scripts/test-lobby-navigation.mjs",
+    "test:room-header": "node scripts/test-room-header.mjs",
     "test:call": "node scripts/test-room-call.mjs"
   },
   "dependencies": {
