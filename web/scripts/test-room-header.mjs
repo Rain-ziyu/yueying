@@ -33,7 +33,10 @@ try {
       };
       return route.fulfill({ json: responses[path] ?? [] });
     });
-    await page.routeWebSocket("**/api/v1/live", () => {});
+    const disconnected = Promise.withResolvers();
+    await page.routeWebSocket("**/api/v1/live", (socket) =>
+      socket.onClose(disconnected.resolve),
+    );
     await page.addInitScript(
       ({ signedIn, profile, api }) => {
         if (signedIn)
@@ -63,6 +66,7 @@ try {
     const account = header.getByRole("button", {
       name: signedIn ? profile.name : "账号登录",
     });
+    const home = header.getByRole("button", { name: "月映，返回首页" });
     const leave = header.getByRole("button", { name: "离开房间" });
     for (const width of [320, 360, 390, 430, 680, 768, 1280]) {
       await page.setViewportSize({ width, height: 800 });
@@ -76,7 +80,7 @@ try {
           const textBoxes = [
             ".brand strong",
             ".account-trigger span:last-child",
-            ".exit",
+            ".exit span",
           ].map((selector) => {
             const el = header.querySelector(selector);
             const node = [...el.childNodes].find(
@@ -115,12 +119,15 @@ try {
           };
         });
         const state = JSON.stringify({ signedIn, width, scale, bounds });
-        assert.deepEqual(bounds.lines, [1, 1, 1], state);
+        assert.ok(
+          bounds.lines.every((count) => count <= 1) && bounds.lines[1] === 1,
+          state,
+        );
         assert.ok(
           bounds.inView && !bounds.overlaps && bounds.pageWidth <= width,
           state,
         );
-        if (scale === 1 && width === 360) assert.ok(bounds.singleRow, state);
+        assert.ok(bounds.singleRow, state);
       }
     }
     await page.setViewportSize({ width: 320, height: 800 });
@@ -137,12 +144,31 @@ try {
     await page.getByRole("button", { name: "邀请朋友" }).click();
     await page.getByRole("dialog", { name: "邀请朋友" }).waitFor();
     await page.getByRole("button", { name: "关闭", exact: true }).click();
-    await leave.click();
+    if (signedIn) {
+      await leave.click();
+    } else {
+      await home.locator(".brand-mark").tap();
+    }
+    const closeTimeout = setTimeout(
+      () => disconnected.reject(new Error("Room socket stayed open")),
+      5000,
+    );
+    try {
+      await disconnected.promise;
+    } finally {
+      clearTimeout(closeTimeout);
+    }
     await page.getByRole("navigation", { name: "主导航" }).waitFor();
+    await page.getByRole("button", { name: "加入房间", exact: true }).waitFor();
+    assert.equal(new URL(page.url()).searchParams.has("room"), false);
+    assert.equal(
+      await page.evaluate(() => sessionStorage.getItem("member")),
+      null,
+    );
     await page.close();
   }
   console.log(
-    "PASS room header layout, scaled text, profile, invitation and exit",
+    "PASS room header layout, scaled text, profile, invitation, home navigation and exit",
   );
 } finally {
   await browser.close();

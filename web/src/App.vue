@@ -1019,14 +1019,14 @@ onUnmounted(() => {
   <div v-if="member" class="cinema-room" :class="{letter:roomTheme==='letter'}">
   <header class="mast">
     <div class="bar shell">
-      <div class="brand">
+      <button type="button" class="brand" aria-label="月映，返回首页" title="返回首页" @click="leave">
         <span class="brand-mark" aria-hidden="true"></span><strong>月映</strong>
-      </div>
+      </button>
       <span class="mast-label">共同观影</span>
       <div class="room-account-actions">
         <AccountMenu />
-        <button class="exit" @click="leave">
-          <LogOut aria-hidden="true" />离开房间
+        <button type="button" class="exit" aria-label="离开房间" title="离开房间" @click="leave">
+          <LogOut aria-hidden="true" /><span>离开房间</span>
         </button>
       </div>
     </div>
