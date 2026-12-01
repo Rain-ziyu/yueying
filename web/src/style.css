@@ -1476,3 +1476,17 @@ progress::-moz-progress-bar {
 @media(max-width:960px){.cinema-room .layout{display:block}.cinema-room aside.library{display:none}.room-shortcuts{display:flex}}
 .cinema-room .empty-stage {place-items:center;text-align:center}
 .stage-pick {pointer-events:auto}
+
+html.theme-reveal::view-transition-group(root),
+html.theme-reveal::view-transition-old(root),
+html.theme-reveal::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+html.theme-reveal::view-transition-new(root) {
+  animation: theme-circle 540ms cubic-bezier(.22, .66, .25, 1) both;
+}
+@keyframes theme-circle {
+  from { clip-path: var(--theme-reveal-from); }
+  to { clip-path: var(--theme-reveal-to); }
+}

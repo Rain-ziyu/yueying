@@ -6,6 +6,7 @@ import AccountMenu from "./AccountMenu.vue";
 import { accountApi, accountJoin, session, readSession } from "./account";
 import { saved, remember, forget, guestRooms, type Saved } from "./rooms";
 import DialogPanel from "./DialogPanel.vue";
+import { useThemeReveal } from "./themeReveal";
 const emit = defineEmits<{ enter: [member: Member] }>();
 
 type Card = { invite: string; title: string; creator: string };
@@ -227,7 +228,11 @@ function settings() {
   error.value = "";
   modal.value = "settings";
 }
-function saveSettings() {
+const shell = ref<HTMLElement>();
+const reveal = useThemeReveal();
+let targetDark = dark.value;
+
+function saveSettings(event: SubmitEvent) {
   try {
     if (configurable) configureEndpoint(serverInput.value.trim());
     if (service.value !== endpoint) {
@@ -235,18 +240,36 @@ function saveSettings() {
       session.value = readSession();
     }
     nick.value = draftNick.value.trim();
-    theme.value = draftTheme.value;
-
-    localStorage.setItem("theme", theme.value);
+    const next = draftTheme.value;
+    if (theme.value !== next) {
+      const button =
+        event.submitter ??
+        (event.currentTarget as HTMLFormElement).querySelector(
+          "button.primary",
+        )!;
+      reveal(shell.value!, button, [next, targetDark ? "dark" : ""], () => {
+        theme.value = next;
+        localStorage.setItem("theme", next);
+      });
+    }
     localStorage.setItem("nickname", nick.value.trim());
     close();
   } catch (e) {
     error.value = message(e);
   }
 }
-function appearance() {
-  dark.value = !dark.value;
-  localStorage.setItem("dark", JSON.stringify(dark.value));
+function appearance(event: MouseEvent) {
+  const next = !targetDark;
+  targetDark = next;
+  reveal(
+    shell.value!,
+    event.currentTarget as HTMLElement,
+    [theme.value, next ? "dark" : ""],
+    () => {
+      dark.value = next;
+      localStorage.setItem("dark", JSON.stringify(next));
+    },
+  );
 }
 const reload = ref(0),
   more = ref(false);
@@ -366,7 +389,11 @@ onMounted(() => {
 });
 </script>
 <template>
-  <div class="app-shell" :class="[{ dark, landscape: mode === 'home' }, theme]">
+  <div
+    ref="shell"
+    class="app-shell"
+    :class="[{ dark, landscape: mode === 'home' }, theme]"
+  >
     <header class="wrap top">
       <button
         class="brand"

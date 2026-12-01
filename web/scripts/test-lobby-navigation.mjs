@@ -91,6 +91,42 @@ try {
       width,
     );
   }
+  const brand = page.getByRole("button", { name: "月映，返回观影大厅" });
+  const background = () =>
+    brand.evaluate((el) => getComputedStyle(el).backgroundColor);
+  const original = await background();
+  await brand.hover();
+  await brand.evaluate(async (el) => {
+    await Promise.all(el.getAnimations().map((a) => a.finished));
+  });
+  assert.equal(await background(), original);
+
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const toggle = page.getByRole("button", { name: /切换(日间|夜间)模式/ });
+  const { x, y, width, height } = await toggle.boundingBox();
+  // Observe the actual pseudo-element animation, even if the test is scheduled
+  // after it has finished.
+  await page.evaluate(() => {
+    function onStart(event) {
+      if (event.animationName !== "theme-circle") return;
+      document.removeEventListener("animationstart", onStart);
+      window.themeWave = getComputedStyle(document.documentElement)
+        .getPropertyValue("--theme-reveal-from")
+        .trim();
+    }
+    document.addEventListener("animationstart", onStart);
+  });
+  await toggle.click();
+  await page.waitForFunction(() => window.themeWave, undefined, {
+    timeout: 5000,
+  });
+  assert.equal(
+    await page.evaluate(() => window.themeWave),
+    `circle(0px at ${x + width / 2}px ${y + height / 2}px)`,
+  );
+  await page.waitForFunction(
+    () => !document.documentElement.classList.contains("theme-reveal"),
+  );
   console.log(
     "PASS: list loading and pagination allow navigation and ignore stale responses; mobile header and room actions fit",
   );
