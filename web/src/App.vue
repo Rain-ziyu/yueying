@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, onMounted, onUnmounted } from "vue";
+import { computed, defineAsyncComponent, ref, watch, onMounted, onUnmounted } from "vue";
 import {
   Link as LinkIcon,
   Check,
@@ -17,10 +17,9 @@ import {
   Send,
   Upload as UploadIcon,
 } from "@lucide/vue";
-import { api, endpoint, constrainedNetwork, upload, type Member, type UploadPhase } from "./api";
+import { api, endpoint, constrainedNetwork, HttpError, upload, type Member, type UploadPhase } from "./api";
 import { useRoomVoice } from "./voice";
 import CallToggle from "./CallToggle.vue";
-import RoomCall from "./RoomCall.vue";
 import AccountMenu from "./AccountMenu.vue";
 import { session, accountApi, accountJoin } from "./account";
 import { forget } from "./rooms";
@@ -36,6 +35,7 @@ import {
   type Access,
   type Ability,
 } from "./rooms";
+const RoomCall = defineAsyncComponent(() => import("./RoomCall.vue"));
 type State = {
   asset: string;
   position: number;
@@ -274,8 +274,12 @@ let gateStarted = 0;
 let lastStall = -Infinity;
 function onWaiting() {
   const v = video.value;
-  if (v && state.value.playing && !v.seeking && v.currentTime > 0 && bufferAhead(v, v.currentTime) < 1)
-    lastStall = performance.now();
+  if (v && state.value.playing && !v.seeking && v.currentTime > 0 && bufferAhead(v, v.currentTime) < 1) {
+    const now = performance.now();
+    if (now - lastStall >= 1000 && now - lastStall < 45000) preferLow = true;
+    lastStall = now;
+    tryPreparedLow();
+  }
   beginBuffering();
   reportPlayback();
 }
@@ -416,7 +420,11 @@ async function refresh() {
     const id=state.value.asset;
     const previous=assets.value.find(a=>a.id===id);
     assets.value = list ?? [];
-    if(previous && previous.transcode!=="ready" && assets.value.find(a=>a.id===id)?.transcode==="ready" && quality.value==="default")await source(id,"default",true);
+    tryPreparedLow();
+    if (previous && previous.transcode !== "ready" &&
+        assets.value.find(a => a.id === id)?.transcode === "ready" &&
+        loaded === id && activeQuality === "default" && !opening)
+      await source(id, "default", true);
   }catch(e){if(n===listRequest && member.value===current)throw e;}
 }
 function connect() {
@@ -524,7 +532,7 @@ function connect() {
       resetCommand();
       const next: State = m.state;
       const prev = state.value;
-      if (prev.asset !== next.asset) clearQuality();
+      if (prev.asset !== next.asset) resetAssetQuality();
       const priorPosition =
         prev.position +
         (prev.playing
@@ -585,23 +593,47 @@ function target() {
   );
 }
 type Quality = "default" | "low";
-const quality = ref<Quality>("default");
+type Preference = Quality | "auto";
+const quality = ref<Preference>("auto");
+let preferLow = false, lowFailed = false;
+let recoveryTimer = 0, recoveryAttempts = 0, sourceStarted = 0;
+function stopRecovery() {
+  clearTimeout(recoveryTimer);
+  recoveryTimer = 0;
+}
+function wantsPreparedLow() {
+  return quality.value === "auto" && !lowFailed && (preferLow || constrainedNetwork());
+}
+function tryPreparedLow() {
+  const id = state.value.asset;
+  if (id && loaded === id && !opening && activeQuality === "default" && wantsPreparedLow() &&
+      assets.value.find(a => a.id === id)?.lowStatus === "ready")
+    void source(id, "low").catch(fail);
+}
+function resetAssetQuality() {
+  clearQuality();
+  preferLow = lowFailed = false;
+  lastStall = -Infinity;
+  recoveryAttempts = 0;
+  stopRecovery();
+}
 const qualityNote = ref("");
 let qualityTimer = 0, qualityRequest = 0;
 function clearQuality() {
   clearTimeout(qualityTimer);
   qualityRequest++;
-  quality.value = "default";
+  quality.value = "auto";
   qualityNote.value = "";
 }
-async function setQuality(value: Quality) {
+async function setQuality(value: Preference) {
   clearQuality();
   const generation = qualityRequest;
   const id = state.value.asset;
   quality.value = value;
   if (!id) return;
-  if (value === "default") {
-    await source(id).catch(fail);
+  lowFailed = false;
+  if (value !== "low") {
+    await source(id, initialQuality(id)).catch(fail);
     return;
   }
   let firstCheck = true;
@@ -630,24 +662,41 @@ async function setQuality(value: Quality) {
   await check();
 }
 let activeQuality: Quality = "default";
-async function source(id: string, mode: Quality = "default", force = false) {
+function initialQuality(id: string): Quality {
+  const asset = assets.value.find(a => a.id === id);
+  return wantsPreparedLow() && (!asset || asset.lowStatus === "ready") ? "low" : "default";
+}
+async function source(id: string, mode: Quality = initialQuality(id), force = false) {
   const key = id + ":" + mode;
   if (opening === key || (!force && loaded === id && activeQuality === mode && !opening)) return;
+  stopRecovery();
   const nonce = ++request;
   opening = key;
   try {
-    const result = await api<{ url: string; ttl: number }>(
-      "assets/" + id + "/play" + (mode === "low" ? "?quality=low" : ""),
-      member.value,
-    );
+    const playURL = (q: Quality) => api<{ url: string; ttl: number }>(
+      "assets/" + id + "/play" + (q === "low" ? "?quality=low" : ""), member.value);
+    let result;
+    try {
+      result = await playURL(mode);
+    } catch (error) {
+      if (nonce !== request || id !== state.value.asset) return;
+      if (quality.value !== "auto" || mode !== "low" || !(error instanceof HttpError) || error.status !== 404) throw error;
+      if (assets.value.find(a => a.id === id)?.lowStatus === "ready") lowFailed = true;
+      if (loaded === id && activeQuality === "default" && !force) return;
+      mode = "default";
+      result = await playURL(mode);
+    }
     if (nonce !== request || id !== state.value.asset || !video.value) return;
     loaded = id;
     activeQuality = mode;
+    if (quality.value === "auto" || recoveryAttempts)
+      qualityNote.value = quality.value === "auto" && mode === "low" ? "自动画质 · 当前使用 360p 省流版" : "";
     expiresAt = Date.now() + result.ttl * 1000;
     needsSeek = true;
     ahead.value = position.value = duration.value = 0;
     blocked.value = false;
     playAttempt = undefined;
+    sourceStarted = performance.now();
     video.value.src = result.url;
     video.value.load();
     beginBuffering();
@@ -656,6 +705,20 @@ async function source(id: string, mode: Quality = "default", force = false) {
   }
 }
 function mediaError() {
+  const v = video.value;
+  if (!v?.error || !loaded || loaded !== state.value.asset || opening) return;
+  if (v.error.code === MediaError.MEDIA_ERR_NETWORK && recoveryAttempts < 2) {
+    if (recoveryTimer) return;
+    const id = loaded;
+    const mode = activeQuality;
+    recoveryAttempts++;
+    qualityNote.value = "网络中断，正在重新连接片源";
+    recoveryTimer = window.setTimeout(() => {
+      recoveryTimer = 0;
+      if (id === state.value.asset) void source(id, mode, true).catch(fail);
+    }, recoveryAttempts * 1500);
+    return;
+  }
   if (
     state.value.asset &&
     loaded === state.value.asset &&
@@ -663,7 +726,9 @@ function mediaError() {
   ) {
     source(loaded, activeQuality, true).catch(fail);
   } else if (activeQuality === "low" && state.value.asset === loaded) {
-    void setQuality("default");
+    lowFailed = true;
+    if (quality.value === "auto") void source(loaded, "default").catch(fail);
+    else void setQuality("default");
     qualityNote.value = "省流版加载失败，正在恢复默认画质";
   } else {
     msg.value = "无法播放此片源，请检查格式或网络";
@@ -690,7 +755,7 @@ async function align() {
     s = state.value;
   if (!v || !s.asset) return;
   if (loaded !== s.asset) {
-    await source(s.asset);
+    if (!opening.startsWith(s.asset + ":")) await source(s.asset);
     return;
   }
   if (v.readyState < 1) return;
@@ -907,7 +972,7 @@ function leave() {
   listRequest++;
   text.value="";wide.value=false;
   prepareLow.value = false;
-  clearQuality();
+  resetAssetQuality();
   pendingFile = undefined;
   uploadController?.abort();
   uploadController = undefined;
@@ -1002,6 +1067,14 @@ onMounted(() => {
   }
   tick = window.setInterval(() => {
     displayClock.value = performance.timeOrigin + performance.now() + offset;
+    // This also catches slow startup on browsers without Network Information API.
+    const v = video.value;
+    if (connected.value && v && state.value.playing && loaded === state.value.asset &&
+        !blocked.value && !v.seeking && !v.ended && v.readyState < 3 &&
+        performance.now() - Math.max(sourceStarted, bufferingSince) > 8000) {
+      preferLow = true;
+      tryPreparedLow();
+    }
     if (
       connected.value &&
       video.value &&
@@ -1250,7 +1323,8 @@ onUnmounted(() => {
               <small v-if="state.asset" class="buffer-info"
                 >已缓冲 {{ Math.floor(ahead) }} 秒</small
               >
-              <select v-if="state.asset" aria-label="本机画质" title="只调整本机画质" :value="quality" @change="setQuality(($event.target as HTMLSelectElement).value as Quality)">
+              <select v-if="state.asset" aria-label="本机画质" title="只调整本机画质" :value="quality" @change="setQuality(($event.target as HTMLSelectElement).value as Preference)">
+                <option value="auto">自动画质</option>
                 <option value="default">默认画质</option>
                 <option value="low">省流 · 360p</option>
               </select>

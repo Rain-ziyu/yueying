@@ -1,5 +1,5 @@
 export let endpoint = (
-  import.meta.env.VITE_API_URL ||
+  (import.meta.env.VITE_API_URL === "same-origin" ? location.origin : import.meta.env.VITE_API_URL) ||
   localStorage.getItem("api-origin") ||
   "http://localhost:8080"
 ).replace(/\/$/, "");
@@ -24,7 +24,7 @@ export type Member = {
   room: string;
   name: string;
 };
-class HttpError extends Error {
+export class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 export function constrainedNetwork() {
