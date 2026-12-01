@@ -44,6 +44,11 @@ CREATE TABLE IF NOT EXISTS oauth_flows (
  state text PRIMARY KEY, provider text NOT NULL, challenge text NOT NULL, session_key text REFERENCES account_sessions(token) ON DELETE CASCADE, expires_at timestamptz NOT NULL
 );
 CREATE TABLE IF NOT EXISTS auth_limits (bucket text PRIMARY KEY, hits int NOT NULL, until_at timestamptz NOT NULL);
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS email_key text UNIQUE;
+CREATE TABLE IF NOT EXISTS email_codes (
+ email_key text PRIMARY KEY, digest bytea NOT NULL, sent_at timestamptz NOT NULL,
+ expires_at timestamptz NOT NULL, attempts integer NOT NULL
+);
 ALTER TABLE members ADD COLUMN IF NOT EXISTS account_id uuid REFERENCES accounts(id);
 CREATE UNIQUE INDEX IF NOT EXISTS member_account_room ON members(room,account_id) WHERE account_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS account_memberships ON members(account_id) WHERE account_id IS NOT NULL;

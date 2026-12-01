@@ -101,7 +101,7 @@ func (a *app) maintain(c context.Context) {
 				}
 			}
 		}
-		for _, q := range []string{"delete from oauth_flows where expires_at<now()", "delete from account_sessions where expires_at<now()", "delete from auth_limits where until_at<now()"} {
+		for _, q := range []string{"delete from oauth_flows where expires_at<now()", "delete from account_sessions where expires_at<now()", "delete from auth_limits where until_at<now()", "delete from email_codes where expires_at<now()"} {
 			if _, e := a.db.Exec(c, q); e != nil {
 				log.Printf("session housekeeping (%T)", e)
 			}

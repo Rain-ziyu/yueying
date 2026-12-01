@@ -14,6 +14,7 @@ const providerNames: Record<string, string> = {
   qq: "QQ",
   alipay: "支付宝",
   password: "账号密码",
+  email: "邮箱验证码",
 };
 export const providerName = (method?: string) =>
   providerNames[method || ""] || "月映账号";
@@ -104,6 +105,9 @@ export async function signIn(
 export async function signOut() {
   await accountApi("account/logout", {});
   setSession(null);
+}
+export async function signInEmail(email: string, code: string) {
+  setSession(await api<Login>("account/email/verify", null, {email, code}));
 }
 export async function accountJoin(invite: string, name?: string) {
   const account = session.value;

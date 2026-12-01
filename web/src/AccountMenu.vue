@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, onMounted, watch } from "vue";
+import { computed, nextTick, ref, onMounted, onUnmounted, watch } from "vue";
 import alipayIcon from "./art/providers/alipay.svg";
 import huaweiIcon from "./art/providers/huawei.svg";
 import wechatIcon from "./art/providers/wechat.svg";
@@ -13,6 +13,7 @@ import {
   Eye,
   EyeOff,
   LockKeyhole,
+  Mail,
   UserRound,
   X,
 } from "@lucide/vue";
@@ -21,6 +22,7 @@ import {
   refreshProfile,
   session,
   signIn,
+  signInEmail,
   signOut,
   startSocial,
   finishSocial,
@@ -34,6 +36,22 @@ const open = ref(false),
   password = ref(""),
   busy = ref(false);
 const notice = ref<{ kind: "success" | "error" | "pending"; text: string }>();
+const emailMode = ref(false), email = ref(""), code = ref("");
+const cooldown = ref(0);
+let timer: ReturnType<typeof setInterval> | undefined;
+onUnmounted(() => clearInterval(timer));
+function sendCode() {
+  return run(async () => {
+    await api("account/email/send", null, {email: email.value});
+    code.value = "";
+    cooldown.value = 60;
+    clearInterval(timer);
+    timer = setInterval(() => {
+      if (--cooldown.value <= 0) clearInterval(timer);
+    },1000);
+    return "验证码已发送，10 分钟内有效";
+  });
+}
 const providerIcons: Partial<Record<string, string>> = {
   alipay: alipayIcon,
   huawei: huaweiIcon,
@@ -49,6 +67,16 @@ const enabledProviders = computed(
   () => options.value?.filter((p) => p.enabled) ?? [],
 );
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+function selectProvider(id: string) {
+  if (id === "email") {
+    register.value = false;
+    notice.value = undefined;
+    emailMode.value = true;
+    nextTick(() => menu.value?.querySelector<HTMLInputElement>("#login-email")?.focus());
+    return;
+  }
+  return run(() => startSocial(id));
+}
 // Start discovery before the panel opens and reuse it across open/close cycles.
 watch(
   [() => props.service, () => !!session.value, retry],
@@ -60,7 +88,7 @@ watch(
     cleanup(() => controller.abort());
     try {
       const list = await api<Provider[]>(
-        "account/providers",
+        "account/providers?include=email",
         null,
         undefined,
         controller.signal,
@@ -79,6 +107,8 @@ watch(
   () => {
     editing.value = false;
     register.value = false;
+    emailMode.value = false;
+    code.value = "";
     showPassword.value = false;
   },
 );
@@ -116,6 +146,7 @@ function close(returnFocus = false) {
 }
 watch(open, (visible, _, cleanup) => {
   if (!visible) {
+    code.value = "";
     password.value = "";
     showPassword.value = false;
     return;
@@ -273,9 +304,25 @@ onMounted(() => {
             编辑个人资料
           </button>
         </div>
+        <form v-if="!session && emailMode" class="login-form" @submit.prevent="run(() => signInEmail(email, code), '邮箱登录成功')">
+          <div class="credential">
+            <label for="login-email">邮箱</label>
+            <div class="credential-input"><Mail aria-hidden="true" /><input id="login-email" v-model.trim="email" type="email" autocomplete="email" maxlength="254" placeholder="输入邮箱地址" required :disabled="busy" @input="code = ''" /></div>
+          </div>
+          <div class="credential">
+            <label for="login-code">验证码</label>
+            <div class="credential-input">
+              <input id="login-code" v-model="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6 位数字" required />
+              <button class="email-send" type="button" :disabled="busy || cooldown > 0 || !email" @click="sendCode">{{ cooldown ? cooldown + ' 秒后重发' : '获取验证码' }}</button>
+            </div>
+          </div>
+          <small>首次验证后将创建月映账号。</small>
+          <button class="auth-submit" :disabled="busy">验证并登录<ArrowRight aria-hidden="true" /></button>
+          <button class="auth-switch" type="button" :disabled="busy" @click="emailMode = false; notice = undefined; code = ''">返回其他登录方式</button>
+        </form>
         <form
           class="login-form"
-          v-if="!session"
+          v-if="!session && !emailMode"
           @submit.prevent="
             run(
               () => signIn(register, handle, password),
@@ -330,7 +377,7 @@ onMounted(() => {
             }}<ArrowRight aria-hidden="true" />
           </button>
         </form>
-        <div v-if="!session" class="social-login">
+        <div v-if="!session && !emailMode" class="social-login">
           <div class="social-heading">
             <h4 v-if="!options || enabledProviders.length">其他登录方式</h4>
             <button
@@ -370,7 +417,7 @@ onMounted(() => {
                 :aria-label="p.name"
                 :title="`使用${p.name}登录`"
                 :disabled="busy"
-                @click="run(() => startSocial(p.id))"
+                @click="selectProvider(p.id)"
               >
                 <img
                   v-if="providerIcons[p.id]"
@@ -380,6 +427,7 @@ onMounted(() => {
                   width="26"
                   height="26"
                 />
+                <Mail v-else-if="p.id === 'email'" class="provider-icon" aria-hidden="true" />
                 <span v-else>{{ p.name }}</span>
               </button>
             </div>
@@ -514,6 +562,12 @@ onMounted(() => {
   min-width: 40px;
   min-height: 44px;
   color: var(--muted);
+}
+.email-send {
+  white-space: nowrap;
+  min-height: 44px;
+  padding-inline: 8px;
+  color: var(--accent);
 }
 .auth-submit,
 .profile-card > button {

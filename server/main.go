@@ -129,6 +129,8 @@ func (a *app) routes() http.Handler {
 	})
 	r.Post("/api/v1/account/register", a.wrap(false, a.password))
 	r.Post("/api/v1/account/login", a.wrap(false, a.password))
+	r.Post("/api/v1/account/email/send", a.wrap(false, a.sendEmailCode))
+	r.Post("/api/v1/account/email/verify", a.wrap(false, a.verifyEmailCode))
 	r.Post("/api/v1/account/logout", a.wrap(false, a.logout))
 	r.Post("/api/v1/account/guests", a.wrap(false, a.guestCards))
 	r.Get("/api/v1/account/rooms", a.wrap(false, a.myRooms))

@@ -23,7 +23,7 @@ try {
     });
     let pending = Promise.withResolvers();
     let requests = 0;
-    await page.route("**/api/v1/account/providers", (route) => {
+    await page.route("**/api/v1/account/providers?include=email", (route) => {
       requests++;
       pending.resolve(route);
     });

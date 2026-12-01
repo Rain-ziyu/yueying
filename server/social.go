@@ -57,6 +57,9 @@ func (a *app) providers(w http.ResponseWriter, r *http.Request, _ identity) erro
 	for _, p := range platforms {
 		list = append(list, option{p.key, p.label, p.enabled()})
 	}
+	if r.URL.Query().Get("include") == "email" {
+		list = append(list, option{"email", "邮箱验证码", emailEnabled()})
+	}
 	return respond(w, list)
 }
 
