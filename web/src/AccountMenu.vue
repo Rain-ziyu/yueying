@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, onMounted, watch } from "vue";
+import alipayIcon from "./art/providers/alipay.svg";
+import huaweiIcon from "./art/providers/huawei.svg";
+import wechatIcon from "./art/providers/wechat.svg";
+import qqIcon from "./art/providers/qq.svg";
 import ProfileEditor from "./ProfileEditor.vue";
 import {
   ArrowRight,
@@ -7,7 +11,6 @@ import {
   Copy,
   Eye,
   EyeOff,
-  KeyRound,
   LockKeyhole,
   UserRound,
   X,
@@ -31,6 +34,12 @@ const open = ref(false),
   password = ref(""),
   busy = ref(false);
 const notice = ref<{ kind: "success" | "error" | "pending"; text: string }>();
+const providerIcons: Partial<Record<string, string>> = {
+  alipay: alipayIcon,
+  huawei: huaweiIcon,
+  wechat: wechatIcon,
+  qq: qqIcon,
+};
 type Provider = { id: string; name: string; enabled: boolean };
 const options = ref<Provider[]>([]),
   listError = ref(""),
@@ -337,7 +346,14 @@ onMounted(() => {
               :disabled="busy"
               @click="run(() => startSocial(p.id))"
             >
-              <KeyRound aria-hidden="true" />{{ p.name }}
+              <img
+                v-if="providerIcons[p.id]"
+                class="provider-icon"
+                :src="providerIcons[p.id]"
+                alt=""
+                width="22"
+                height="22"
+              />{{ p.name }}
             </button>
           </div>
         </div>
@@ -509,8 +525,16 @@ onMounted(() => {
   border-radius: 10px;
   color: var(--ink);
 }
-.providers svg {
-  width: 15px;
+.provider-icon {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+}
+.dark .provider-icon,
+.cinema-room .provider-icon {
+  background: white;
+  border-radius: 5px;
 }
 .profile-card {
   margin: 0;
