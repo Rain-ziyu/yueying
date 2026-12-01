@@ -119,7 +119,7 @@ function hex(data: Uint8Array) {
   return Array.from(data, (n) => n.toString(16).padStart(2, "0")).join("");
 }
 const flowKey = () => sessionKey() + ":flow";
-export async function startSocial(provider: string) {
+export async function startSocial(provider: string, importProfile = false) {
   const verifier = hex(crypto.getRandomValues(new Uint8Array(32)));
   const challenge = hex(
     new Uint8Array(
@@ -128,13 +128,14 @@ export async function startSocial(provider: string) {
   );
   const { url, state } = await accountApi<{ url: string; state: string }>(
     "account/oauth/start",
-    { provider, challenge },
+    { provider, challenge, importProfile },
   );
   sessionStorage.setItem(
     flowKey(),
     JSON.stringify({
       verifier,
       state,
+      importProfile,
       invite: new URL(location.href).searchParams.get("room"),
     }),
   );
@@ -173,5 +174,6 @@ export async function finishSocial() {
     verifier: flow.verifier,
   });
   setSession(login);
+  if (flow.importProfile) return "已用支付宝授权资料补全月映资料";
   return "已使用" + providerName(login.provider) + "登录月映";
 }

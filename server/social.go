@@ -63,7 +63,10 @@ func (a *app) providers(w http.ResponseWriter, r *http.Request, _ identity) erro
 var hexProof = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func (a *app) socialStart(w http.ResponseWriter, r *http.Request, _ identity) error {
-	var input struct{ Provider, Challenge string }
+	var input struct {
+		Provider, Challenge string
+		ImportProfile       bool
+	}
 	if e := body(r, &input); e != nil {
 		return e
 	}
@@ -82,6 +85,12 @@ func (a *app) socialStart(w http.ResponseWriter, r *http.Request, _ identity) er
 		session = hash(bearer(r))
 	}
 	state := token()
+	if input.ImportProfile {
+		if p.key != "alipay" || session == nil {
+			return bad("请先登录要补全资料的支付宝账号")
+		}
+		state = "profile1." + state
+	}
 	if p.key == "huawei" {
 		state = "pkce1." + state
 	}
@@ -280,19 +289,26 @@ func (a *app) socialFinish(w http.ResponseWriter, r *http.Request, _ identity) e
 	if e != nil {
 		return e
 	}
-	// Profile access is needed only for registration. Keep provider HTTP calls outside the transaction.
-	if profile.loadProfile != nil && session == nil {
-		var existing bool
-		e = a.db.QueryRow(c, "select exists(select 1 from social_identities where provider=$1 and app_id=$2 and subject=$3)", key, p.config("APP_ID"), profile.Subject).Scan(&existing)
-		if e != nil {
+	importProfile := strings.HasPrefix(in.State, "profile1.")
+	if profile.loadProfile != nil && (session == nil || importProfile) {
+		var owner string
+		e = a.db.QueryRow(c, "select account_id::text from social_identities where provider=$1 and app_id=$2 and subject=$3", key, p.config("APP_ID"), profile.Subject).Scan(&owner)
+		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
 			return e
 		}
-		if !existing {
+		if importProfile && (key != "alipay" || session == nil || u.ID != owner) {
+			return fault{409, "请使用当前月映账号原先登录的支付宝账号"}
+		}
+		if owner == "" || importProfile {
 			profile, e = profile.loadProfile(c)
 			if e != nil {
 				return e
 			}
-			profile.Avatar = importProviderAvatar(c, key, profile.Avatar)
+			rawAvatar := profile.Avatar
+			profile.Avatar = importProviderAvatar(c, key, rawAvatar)
+			if importProfile && u.Avatar == "" && rawAvatar != "" && profile.Avatar == "" {
+				return fault{502, "支付宝头像暂时无法导入，请稍后重试"}
+			}
 		}
 	}
 	tx, e := a.db.Begin(c)
@@ -306,24 +322,37 @@ func (a *app) socialFinish(w http.ResponseWriter, r *http.Request, _ identity) e
 		return e
 	}
 	var previous account
+	name := []rune(strings.TrimSpace(profile.Name))
+	if len(name) > 40 {
+		name = name[:40]
+	}
 	e = tx.QueryRow(c, "select a.id::text,a.display_name,a.avatar_url from social_identities i join accounts a on a.id=i.account_id where provider=$1 and app_id=$2 and subject=$3", key, appID, subject).Scan(&previous.ID, &previous.Name, &previous.Avatar)
 	if e == nil {
 		if u.ID != "" && u.ID != previous.ID {
 			return fault{409, "请选择当前月映账号原先使用的平台账号"}
 		}
 		u = previous
+		if importProfile {
+			if (u.Name != "支付宝用户" || len(name) == 0 || string(name) == u.Name) && (u.Avatar != "" || profile.Avatar == "") {
+				return bad("没有可补全的支付宝资料，已保留当前昵称和头像")
+			}
+			// Check each field at write time so an edit in another session wins.
+			e = tx.QueryRow(c, `update accounts set
+				display_name=case when display_name='支付宝用户' and $2<>'' then $2 else display_name end,
+				avatar_url=case when avatar_url='' then $3 else avatar_url end
+				where id=$1 returning display_name,avatar_url`, u.ID, string(name), profile.Avatar).Scan(&u.Name, &u.Avatar)
+			if e != nil {
+				return e
+			}
+		}
 	} else if errors.Is(e, pgx.ErrNoRows) {
 		if session != nil {
 			return fault{409, "此平台账号与当前月映账号不匹配"}
 		}
-		name := strings.TrimSpace(profile.Name)
-		if name == "" {
-			name = p.label + "用户"
+		if len(name) == 0 {
+			name = []rune(p.label + "用户")
 		}
-		if chars := []rune(name); len(chars) > 40 {
-			name = string(chars[:40])
-		}
-		if e = tx.QueryRow(c, "insert into accounts(display_name,avatar_url) values($1,$2) returning id::text,display_name,avatar_url", name, profile.Avatar).Scan(&u.ID, &u.Name, &u.Avatar); e != nil {
+		if e = tx.QueryRow(c, "insert into accounts(display_name,avatar_url) values($1,$2) returning id::text,display_name,avatar_url", string(name), profile.Avatar).Scan(&u.ID, &u.Name, &u.Avatar); e != nil {
 			return e
 		}
 		res, e := tx.Exec(c, "insert into social_identities values($1,$2,$3,$4) on conflict do nothing", key, appID, subject, u.ID)

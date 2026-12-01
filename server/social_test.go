@@ -150,8 +150,12 @@ func TestSocialSubject(t *testing.T) {
 				t.Run("profile survives next login", func(t *testing.T) {
 					before := profileCalls
 					testOwnedProfile(t, p.key, proof)
-					if profileCalls != before+1 {
-						t.Fatal("provider profile must be fetched only once")
+					wantCalls := 1
+					if p.key == "alipay" {
+						wantCalls++
+					} // explicit import below
+					if profileCalls != before+wantCalls {
+						t.Fatal("unexpected provider profile request count")
 					}
 				})
 			}
@@ -175,7 +179,7 @@ func testOwnedProfile(t *testing.T, provider, proof string) {
 	}
 	app := app{db: db}
 	router := app.routes()
-	call := func(path, bearer string, body map[string]string, status int) map[string]string {
+	call := func(path, bearer string, body any, status int) map[string]string {
 		t.Helper()
 		raw, _ := json.Marshal(body)
 		req := httptest.NewRequest("POST", "/api/v1/account/"+path, bytes.NewReader(raw))
@@ -216,5 +220,14 @@ func testOwnedProfile(t *testing.T, provider, proof string) {
 	second := login()
 	if second["id"] != first["id"] || second["name"] != "月映昵称" || second["avatarUrl"] != "" {
 		t.Fatal("repeat OAuth login overwrote local profile")
+	}
+	if provider == "alipay" {
+		request := map[string]any{"provider": provider, "challenge": hash(proof), "importProfile": true}
+		call("oauth/start", "", request, 400)
+		state := call("oauth/start", second["token"], request, 200)["state"]
+		completed := call("oauth/finish", second["token"], map[string]string{"state": state, "code": "code", "verifier": proof}, 200)
+		if completed["id"] != first["id"] || completed["name"] != "月映昵称" || completed["avatarUrl"] != first["avatarUrl"] {
+			t.Fatal("explicit import must keep custom nickname and fill only missing avatar")
+		}
 	}
 }

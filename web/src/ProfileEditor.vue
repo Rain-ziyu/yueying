@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { ImagePlus, RotateCcw } from "@lucide/vue";
-import { saveProfile } from "./account";
+import { saveProfile, startSocial } from "./account";
 
 const props = defineProps<{
-  account: { id: string; name: string; avatarUrl?: string };
+  account: { id: string; name: string; avatarUrl?: string; provider?: string };
 }>();
 const emit = defineEmits<{ saved: []; cancel: []; busy: [boolean] }>();
 const originalName = props.account.name;
@@ -89,9 +89,26 @@ async function save() {
     setBusy(false);
   }
 }
+async function importAlipay() {
+  setBusy(true);
+  error.value = "";
+  try {
+    await startSocial("alipay", true);
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : "暂时无法获取支付宝资料";
+    setBusy(false);
+  }
+}
 </script>
 <template>
   <form class="profile-editor" @submit.prevent="save">
+    <button
+      v-if="account.provider === 'alipay' && (!account.avatarUrl || account.name === '支付宝用户')"
+      class="profile-action"
+      type="button"
+      :disabled="processing || changed"
+      @click="importAlipay"
+    >从支付宝补全默认资料</button>
     <div class="avatar-editor-row">
       <span class="profile-avatar large" aria-label="头像预览">
         <img
