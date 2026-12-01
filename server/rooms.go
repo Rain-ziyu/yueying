@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"net/http"
 	"strings"
 )
@@ -30,11 +33,15 @@ type roomCard struct {
 	Title  string `json:"title"`
 	Invite string `json:"invite"`
 }
+type directoryCard struct {
+	roomCard
+	Creator string `json:"creator"`
+}
 
 func (a *app) directory(w http.ResponseWriter, r *http.Request, _ identity) error {
 	params := r.URL.Query()
 	query := strings.TrimSpace(params.Get("q"))
-	rows, e := a.db.Query(r.Context(), `select title,invite from rooms
+	rows, e := a.db.Query(r.Context(), `select r.title,r.invite,coalesce(m.nickname,'') from rooms r left join members m on m.token=r.owner_token
 		where listed and invite > $1 and
 		($2::text = '' or strpos(lower(title),lower($2)) > 0 or strpos(lower(invite),lower($2)) > 0)
 		order by invite limit 51`, params.Get("after"), query)
@@ -42,10 +49,10 @@ func (a *app) directory(w http.ResponseWriter, r *http.Request, _ identity) erro
 		return e
 	}
 	defer rows.Close()
-	rooms := []roomCard{}
+	rooms := []directoryCard{}
 	for rows.Next() {
-		var card roomCard
-		if e = rows.Scan(&card.Title, &card.Invite); e != nil {
+		var card directoryCard
+		if e = rows.Scan(&card.Title, &card.Invite, &card.Creator); e != nil {
 			return e
 		}
 		rooms = append(rooms, card)
@@ -59,6 +66,18 @@ func (a *app) directory(w http.ResponseWriter, r *http.Request, _ identity) erro
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return respond(w, map[string]any{"rooms": rooms, "more": more})
+}
+func (a *app) preview(w http.ResponseWriter, r *http.Request, _ identity) error {
+	var card directoryCard
+	err := a.db.QueryRow(r.Context(), "select r.title,r.invite,coalesce(m.nickname,'') from rooms r left join members m on m.token=r.owner_token where r.invite=$1", strings.ToLower(chi.URLParam(r, "invite"))).Scan(&card.Title, &card.Invite, &card.Creator)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fault{404, "没有找到这个房间，请核对房间码"}
+	}
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return respond(w, card)
 }
 func (a *app) roomInfo(w http.ResponseWriter, r *http.Request, u identity) error {
 	var title string

@@ -1369,3 +1369,33 @@ progress::-moz-progress-bar {
 
 .prepare-low { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: 14px; }
 .prepare-low input { accent-color: var(--green); }
+
+.cinema-room {
+  color-scheme: dark;
+  --paper:#19191f; --card:#26252d; --ink:#f1eff6; --muted:#bdbac8;
+  --line:#45424d; --green:#b6ddc6; --amber:#c8bcf6; --amber-dark:#c8bcf6;
+  --accent:#c8bcf6; --surface:var(--card); --soft:#393343; --curve:16px;
+  min-height:100dvh; background:var(--paper); color:var(--ink);
+}
+.cinema-room.letter {--paper:#201b19;--card:#2b2421;--soft:#41332d;--line:#50413a;--accent:#f3b49c;--amber:#f3b49c}
+.cinema-room .brand strong {font-family:var(--sans)}
+.cinema-room .mast,.cinema-room .asset.selected,.cinema-room .chat button,.cinema-room .pick,.cinema-room .account-panel {background:var(--card);color:var(--ink)}
+.cinema-room .pick,.cinema-room .stage-pick {border-color:var(--accent);background:var(--soft);color:var(--accent)}
+.cinema-room .asset.selected {background:var(--soft);border-color:var(--accent)}
+.cinema-room .room-head h1 {font-size:clamp(23px,3vw,38px);letter-spacing:-.035em}
+.cinema-room .empty-stage {background:radial-gradient(ellipse at 50% 80%,#342d40,#0e0e12)}
+.stage-pick {margin:12px 0 0;padding:8px 18px;border-radius:8px}
+.cinema-room .invite-link,.cinema-room .management input,.cinema-room .management select {background:var(--card);color:var(--ink)}
+.cinema-room .management .primary {background:var(--accent);color:#231d37}
+.cinema-room .library.motion-dialog{padding:0}
+.room-shortcuts,.invite-actions {display:flex;align-items:center;gap:12px;margin:10px 0}
+.room-shortcuts{display:none}
+.invite-pass {border-radius:12px;overflow:hidden;background:var(--soft);margin:16px 0}
+.pass-art {height:110px;background:url("./art/seaside-night.webp") 70% center/cover}
+.invite-pass strong,.invite-pass small,.invite-pass b {display:block;margin:8px 18px}
+.invite-pass b {font:600 18px var(--mono);padding-bottom:14px;letter-spacing:.08em}
+.invite-pass + .invite-actions + .copy-feedback {position:static;max-width:100%}
+.cinema-room .copy-feedback:not(.failed) {color:#18251d}
+@media(max-width:960px){.cinema-room .layout{display:block}.cinema-room aside.library{display:none}.room-shortcuts{display:flex}}
+.cinema-room .empty-stage {place-items:center;text-align:center}
+.stage-pick {pointer-events:auto}

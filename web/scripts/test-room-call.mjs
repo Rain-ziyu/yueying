@@ -20,7 +20,7 @@ async function request(path, token, body) {
 }
 
 const browser = await chromium.launch({
-  channel: "chrome",
+  ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : {channel:"chrome"}),
   args: [
     "--use-fake-device-for-media-stream",
     "--use-fake-ui-for-media-stream",

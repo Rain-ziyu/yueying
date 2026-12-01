@@ -142,6 +142,9 @@ func (a *app) upload(w http.ResponseWriter, r *http.Request, u identity) error {
 	if e = tx.Commit(c); e != nil {
 		return e
 	}
+	if op == "complete" {
+		a.assetsChanged(u.room)
+	}
 	if queueLow {
 		a.wakeQuality()
 	}

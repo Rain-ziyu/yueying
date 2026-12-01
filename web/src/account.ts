@@ -106,11 +106,14 @@ export async function signOut() {
   setSession(null);
 }
 export async function accountJoin(invite: string, name?: string) {
+  const account = session.value;
+  if (!account) throw Error("请先登录账号");
   const m = await accountApi<Member>("join", {
     invite,
-    name: name || session.value?.name,
+    name: name || account.name,
   });
-  return { ...m, accountId: session.value!.id };
+  if (session.value?.id !== account.id) throw Error("登录账号已变更，请重新加入");
+  return { ...m, accountId: account.id };
 }
 function hex(data: Uint8Array) {
   return Array.from(data, (n) => n.toString(16).padStart(2, "0")).join("");

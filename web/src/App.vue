@@ -24,6 +24,7 @@ import AccountMenu from "./AccountMenu.vue";
 import { session, accountApi, accountJoin } from "./account";
 import { forget } from "./rooms";
 import Lobby from "./Lobby.vue";
+import DialogPanel from "./DialogPanel.vue";
 import RoomManagement from "./RoomManagement.vue";
 import {
   roomInfo,
@@ -40,6 +41,8 @@ type State = {
   version: number;
   at: number;
 };
+const roomTheme=ref(localStorage.getItem("theme"));
+const panel=ref<"invite"|"members"|"sources"|null>(null);
 const member = ref<Member | null>(null);
 const info = ref<RoomInfo>();
 const manage = ref(false),
@@ -93,7 +96,7 @@ const lowLabels: Record<string, string> = {
   failed: "省流版生成失败",
 };
 watch(
-  () => assets.value.some(a => a.lowStatus === "queued" || a.lowStatus === "processing"),
+  () => assets.value.some(a => a.lowStatus === "queued" || a.lowStatus === "processing" || ["queued","processing","reserved"].includes(a.transcode)),
   (pending, _, cleanup) => {
     if (!pending) return;
     let loading = false;
@@ -389,6 +392,7 @@ async function bindCurrent() {
   enter(joined);
 }
 function enter(m: Member) {
+  roomTheme.value=localStorage.getItem("theme");
   manage.value = false;
   member.value = m;
   sessionStorage.setItem("member", JSON.stringify(m));
@@ -398,13 +402,20 @@ function enter(m: Member) {
   msg.value = "";
   reloadInfo().catch(fail);
   connect();
-  refresh().catch(fail);
 }
+let listRequest=0;
 async function refresh() {
   const current = member.value;
   if (!current) return;
-  const list = await api<typeof assets.value | null>("assets", current);
-  if (member.value === current) assets.value = list ?? [];
+  const n=++listRequest;
+  try {
+    const list = await api<typeof assets.value | null>("assets", current);
+    if (n!==listRequest || member.value !== current)return;
+    const id=state.value.asset;
+    const previous=assets.value.find(a=>a.id===id);
+    assets.value = list ?? [];
+    if(previous && previous.transcode!=="ready" && assets.value.find(a=>a.id===id)?.transcode==="ready" && quality.value==="default")await source(id,"default",true);
+  }catch(e){if(n===listRequest && member.value===current)throw e;}
 }
 function connect() {
   if (!member.value) return;
@@ -429,6 +440,7 @@ function connect() {
         rtc: true,
         voice: typeof AudioContext !== "undefined",
         presence: true,
+        assetEvents: true,
         bufferSync: true,
       }),
     );
@@ -478,6 +490,7 @@ function connect() {
       info.value.self = m.self;
       if (!can("upload")) pauseUpload();
     }
+    if (m.type === "assets") refresh().catch(fail);
     if (m.type === "settings") reloadInfo().catch(fail);
     if (m.type === "presence") members.value = m.members;
     if (m.type === "bufferWait" && m.version === state.value.version) {
@@ -492,14 +505,16 @@ function connect() {
       }
       connected.value = true;
       const first = !synced;
+      if(m.message)fail(m.message);
       if (first) {
+        refresh().catch(fail);
         clearTimeout(watchdog);
         offset = m.now - (performance.timeOrigin + performance.now());
         synced = true;
         ping();
       }
       if (
-        m.state.asset &&
+        !first && m.state.asset &&
         m.state.asset !== state.value.asset &&
         !assets.value.some((a) => a.id === m.state.asset)
       )
@@ -537,7 +552,7 @@ function connect() {
       );
     }
   };
-  ws.onclose = () => {
+  ws.onclose = (event) => {
     clearTimeout(clockTimer);
     clearTimeout(watchdog);
     if (socket !== ws) return;
@@ -548,6 +563,8 @@ function connect() {
     pendingNames.value = [];
     members.value = [];
     resetCommand();
+    video.value?.pause();
+    if(event.code===4401) {const m=member.value;if(m && !m.accountId)forget(m.invite);leave();fail("会话已失效，请重新加入房间");return;}
     retry = window.setTimeout(connect, 1800);
   };
 }
@@ -853,7 +870,7 @@ async function runUpload(file = pendingFile) {
     prepareLow.value = false;
     await refresh().catch(fail);
     if (controller.signal.aborted) return;
-    if (can("select")) control({ asset: id, position: 0, playing: false });
+    if (!state.value.asset && can("select")) control({ asset: id, position: 0, playing: false });
   } catch (e) {
     if (!controller.signal.aborted) {
       current.phase = "上传失败";
@@ -868,7 +885,9 @@ async function runUpload(file = pendingFile) {
 }
 async function transcode(id: string) {
   try {
-    await api("assets/" + id + "/transcode", member.value, {});
+    const current=member.value;
+    await api("assets/" + id + "/transcode", current, {});
+    if(member.value!==current)return;
     await refresh();
     status.value = "已请求兼容播放版本";
   } catch (e) {
@@ -882,6 +901,9 @@ function chat() {
   }
 }
 function leave() {
+  panel.value=null;
+  listRequest++;
+  text.value="";wide.value=false;
   prepareLow.value = false;
   clearQuality();
   pendingFile = undefined;
@@ -938,11 +960,11 @@ async function copyInvitation(link: boolean) {
   const current = member.value;
   if (!current) return;
   const url = new URL(
-    import.meta.env.PROD &&
+    import.meta.env.VITE_INVITE_URL || (import.meta.env.PROD &&
     (!/^https?:$/.test(location.protocol) ||
       ["localhost", "tauri.localhost"].includes(location.hostname))
       ? "https://rain-ziyu.github.io/yueying/"
-      : location.href,
+      : location.href),
   );
   url.search = "";
   url.hash = "";
@@ -994,6 +1016,7 @@ onUnmounted(() => {
 });
 </script>
 <template>
+  <div v-if="member" class="cinema-room" :class="{letter:roomTheme==='letter'}">
   <header class="mast">
     <div class="bar shell">
       <div class="brand">
@@ -1007,8 +1030,7 @@ onUnmounted(() => {
     </div>
   </header>
 
-  <Lobby v-if="!member" @enter="enter" @error="fail" />
-  <article v-else class="room shell">
+  <article class="room shell">
     <div class="room-head">
       <h1>{{ info?.title || "观影房间" }}</h1>
       <span class="connection" :class="{ online: connected }"
@@ -1032,18 +1054,7 @@ onUnmounted(() => {
         >
           绑定当前房间身份
         </button>
-        <button
-          class="room-code"
-          title="复制房间码"
-          aria-label="复制房间码"
-          @click="copyInvitation(false)"
-        >
-          房间码 <b>{{ member.invite }}</b
-          ><Copy />
-        </button>
-        <button class="invite-link" @click="copyInvitation(true)">
-          <LinkIcon />复制链接
-        </button>
+        <button class="invite-link" @click="copyNotice='';manualCopy='';panel='invite'"><LinkIcon/>邀请朋友</button>
         <button
           v-if="info?.self.role === 'owner'"
           class="invite-link"
@@ -1052,6 +1063,12 @@ onUnmounted(() => {
         >
           房间管理
         </button>
+
+      </div>
+    </div>
+    <DialogPanel v-if="panel==='invite'" title="邀请朋友" @close="panel=null">
+      <div class="invite-pass"><div class="pass-art"></div><strong>{{info?.title || "观影房间"}}</strong><small>房间码</small><b>{{member.invite.match(/.{1,4}/g)?.join(" ")}}</b></div>
+      <div class="invite-actions"><button class="invite-link" @click="copyInvitation(false)"><Copy/>复制房间码</button><button class="invite-link" @click="copyInvitation(true)"><LinkIcon/>复制链接</button></div>
         <div
           v-if="copyNotice"
           class="copy-feedback"
@@ -1067,8 +1084,7 @@ onUnmounted(() => {
             @focus="($event.target as HTMLInputElement).select()"
           />
         </div>
-      </div>
-    </div>
+    </DialogPanel>
     <RoomCall
       v-if="mediaMode"
       :identity="mediaIdentity"
@@ -1149,11 +1165,12 @@ onUnmounted(() => {
               </button>
             </div>
             <div v-if="!state.asset" class="empty-stage">
-              <div class="lunar" aria-hidden="true"></div>
+
               <div>
                 <Film />
                 <h2>等待放映</h2>
-                <p>上传视频，或从片源列表中选择。</p>
+                <p>为房间选一部影片。</p>
+                <button class="stage-pick" @click="panel='sources'">选择片源</button>
               </div>
             </div>
             <div
@@ -1181,7 +1198,7 @@ onUnmounted(() => {
               :max="duration || 1"
               step=".1"
               :value="position"
-              :disabled="!duration || (!can('forward') && !can('back'))"
+              :disabled="!connected || !duration || (!can('forward') && !can('back'))"
               :style="{
                 '--buffer-track': bufferedTrack,
                 '--played': (duration ? (position / duration) * 100 : 0) + '%',
@@ -1204,7 +1221,7 @@ onUnmounted(() => {
               <button
                 aria-label="−10秒"
                 title="后退 10 秒"
-                :disabled="!state.asset || !can('back')"
+                :disabled="!connected || !state.asset || !can('back')"
                 @click="control({ position: Math.max(0, target() - 10) })"
               >
                 <RotateCcw /><span>10</span>
@@ -1212,7 +1229,7 @@ onUnmounted(() => {
               <button
                 aria-label="+10秒"
                 title="快进 10 秒"
-                :disabled="!state.asset || !can('forward')"
+                :disabled="!connected || !state.asset || !can('forward')"
                 @click="
                   control({ position: Math.min(duration, target() + 10) })
                 "
@@ -1232,7 +1249,7 @@ onUnmounted(() => {
               </select>
               <select
                 aria-label="倍速"
-                :disabled="!can('rate')"
+                :disabled="!connected || !can('rate')"
                 :value="state.rate"
                 @change="
                   control({
@@ -1254,6 +1271,7 @@ onUnmounted(() => {
             </div>
           </div>
         </div>
+        <div class="room-shortcuts"><button class="invite-link" @click="panel='members'">在线成员 · {{members.length}}</button><button class="invite-link" @click="panel='sources'">房间片源</button></div>
         <p v-if="qualityNote" role="status">{{ qualityNote }}</p>
         <form class="chat" @submit.prevent="chat">
           <label for="danmaku"><MessageSquare />弹幕</label
@@ -1273,8 +1291,9 @@ onUnmounted(() => {
         </form>
         <small v-if="status" class="notice" role="status">{{ status }}</small>
       </section>
-      <aside class="library">
-        <section class="members" aria-label="在线成员">
+      <component :is="panel==='members'||panel==='sources'?DialogPanel:'aside'" class="library"
+        :title="panel==='members'?'在线成员':panel==='sources'?'房间片源':undefined" @close="panel=null">
+        <section v-if="panel!=='sources'" class="members" aria-label="在线成员">
           <div class="list-heading">
             <h3>在线成员</h3>
             <span>到同步服务器的延迟</span>
@@ -1296,7 +1315,7 @@ onUnmounted(() => {
                 <button
                   v-if="info?.self.role === 'owner' && person.role === 'member'"
                   aria-haspopup="dialog"
-                  @click="showPermissions(person.id)"
+                  @click="panel=null;showPermissions(person.id)"
                 >
                   设置权限
                 </button>
@@ -1304,7 +1323,8 @@ onUnmounted(() => {
             </li>
           </ul>
         </section>
-        <div class="library-head">
+        <template v-if="panel!=='members'">
+        <div class="library-head" v-if="panel!=='sources'">
           <h2>房间片源</h2>
         </div>
         <label v-if="can('upload')" class="prepare-low">
@@ -1380,10 +1400,10 @@ onUnmounted(() => {
         >
           <button
             class="asset-select"
-            :disabled="!can('select')"
+            :disabled="!connected || !can('select')"
             :aria-pressed="state.asset === a.id"
             :aria-label="a.name"
-            @click="control({ asset: a.id, position: 0, playing: false })"
+            @click="control({ asset: a.id, position: 0, playing: false });panel=null"
           >
             <span class="asset-icon"><Film /></span
             ><span class="asset-info"
@@ -1404,9 +1424,12 @@ onUnmounted(() => {
             >{{ transcodeLabels[a.transcode] }} {{ a.detail }}</small
           >
         </div>
-      </aside>
+        </template>
+      </component>
     </div>
   </article>
+  </div>
+  <Lobby v-else @enter="enter" />
   <div v-if="msg" class="error" role="alert">
     {{ msg }} <button @click="msg = ''">关闭</button>
   </div>

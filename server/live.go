@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"github.com/jackc/pgx/v5"
 	"math"
 	"net/http"
 	"sort"
@@ -39,15 +41,16 @@ type participant struct {
 }
 
 type peer struct {
-	media      *mediaSession
-	ws         *websocket.Conn
-	out        chan any
-	done       chan struct{}
-	member     participant
-	subscribed bool
-	credential string
-	voice      bool
-	bufferSync bool
+	media       *mediaSession
+	ws          *websocket.Conn
+	out         chan any
+	done        chan struct{}
+	member      participant
+	assetEvents bool
+	subscribed  bool
+	credential  string
+	voice       bool
+	bufferSync  bool
 }
 
 // A slow socket cannot hold up the other players or a room heartbeat.
@@ -118,11 +121,12 @@ func (a *app) live(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(4096)
 	ws.SetReadDeadline(time.Now().Add(8 * time.Second))
 	var auth struct {
-		Token      string
-		RTC        bool
-		Voice      bool
-		Presence   bool
-		BufferSync bool
+		Token       string
+		AssetEvents bool
+		RTC         bool
+		Voice       bool
+		Presence    bool
+		BufferSync  bool
 	}
 	if ws.ReadJSON(&auth) != nil {
 		return
@@ -130,11 +134,14 @@ func (a *app) live(w http.ResponseWriter, r *http.Request) {
 	c := r.Context()
 	credential := hash(auth.Token)
 	u := identity{token: credential}
-	if a.identify(c, &u) != nil {
+	if err := a.identify(c, &u); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(4401, "session expired"), time.Now().Add(time.Second))
+		}
 		return
 	}
 	room := u.room
-	p := &peer{voice: auth.Voice && a.media == nil, bufferSync: auth.BufferSync, subscribed: auth.Presence, credential: credential, ws: ws, out: make(chan any, 32), done: make(chan struct{})}
+	p := &peer{assetEvents: auth.AssetEvents, voice: auth.Voice && a.media == nil, bufferSync: auth.BufferSync, subscribed: auth.Presence, credential: credential, ws: ws, out: make(chan any, 32), done: make(chan struct{})}
 	defer close(p.done)
 	go p.writeLoop()
 	a.mu.Lock()
@@ -298,6 +305,21 @@ func (a *app) live(w http.ResponseWriter, r *http.Request) {
 		lr.Unlock()
 	}
 }
+func (a *app) assetsChanged(room string) {
+	a.mu.Lock()
+	lr := a.rooms[room]
+	a.mu.Unlock()
+	if lr == nil {
+		return
+	}
+	lr.Lock()
+	defer lr.Unlock()
+	for p := range lr.clients {
+		if p.assetEvents {
+			p.send(map[string]string{"type": "assets"})
+		}
+	}
+}
 func (lr *liveRoom) broadcast(m any) {
 	for p := range lr.clients {
 		p.send(m)
@@ -333,7 +355,7 @@ func (p *peer) denied() {
 func (a *app) command(c context.Context, lr *liveRoom, room string, p *peer, action string, intent state, replay bool) {
 	s := lr.state
 	if intent.Version != s.Version {
-		p.send(map[string]any{"type": "state", "state": s, "now": time.Now().UnixMilli()})
+		p.send(map[string]any{"type": "state", "message": "房间状态已更新，请重新操作", "state": s, "now": time.Now().UnixMilli()})
 		return
 	}
 	if s.Playing {

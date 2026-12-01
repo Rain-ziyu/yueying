@@ -101,7 +101,10 @@ func TestStorageSwitch(t *testing.T) {
 	call("room/settings", owner, props, 200)
 	appears := func() bool {
 		for _, item := range call("rooms", "", nil, 200)["rooms"].([]any) {
-			if item.(map[string]any)["invite"] == room["invite"] {
+			if card := item.(map[string]any); card["invite"] == room["invite"] {
+				if card["creator"] != "房主" {
+					t.Fatal("unexpected directory creator")
+				}
 				return true
 			}
 		}
@@ -115,6 +118,11 @@ func TestStorageSwitch(t *testing.T) {
 	if appears() {
 		t.Fatal("private room listed")
 	}
+	preview := call("rooms/"+room["invite"].(string), "", nil, 200)
+	if len(preview) != 3 || preview["creator"] != "房主" || preview["title"] != props["title"] || preview["invite"] != room["invite"] {
+		t.Fatal("unexpected invite preview", preview)
+	}
+	call("rooms/invalid", "", nil, 404)
 	create := func() string {
 		return call("uploads", owner, map[string]any{"name": "movie.mp4", "bytes": 6, "protocols": []string{protocol}}, 200)["id"].(string)
 	}
@@ -251,7 +259,7 @@ func TestStorageSwitch(t *testing.T) {
 			t.Fatal(e)
 		}
 		w.SetReadDeadline(time.Now().Add(5 * time.Second))
-		w.WriteJSON(map[string]any{"token": tok, "bufferSync": true})
+		w.WriteJSON(map[string]any{"token": tok, "bufferSync": true, "assetEvents": true})
 		if _, _, e = w.ReadMessage(); e != nil {
 			t.Fatal(e)
 		}
@@ -272,6 +280,10 @@ func TestStorageSwitch(t *testing.T) {
 	w1.WriteJSON(map[string]string{"type": "chat", "text": "暂停弹幕"})
 	if e = w2.ReadJSON(&event); e != nil || event.Text != "暂停弹幕" {
 		t.Fatal("chat", e)
+	}
+	put(create(), "second")
+	if e = w2.ReadJSON(&event); e != nil || event.Type != "assets" {
+		t.Fatal("asset notification", e, event.Type)
 	}
 	read := func(kind string) state {
 		t.Helper()

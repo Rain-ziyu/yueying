@@ -2,6 +2,8 @@
 
 Vue 3 多端播放器、Go 房间服务、PostgreSQL 和可切换的私有对象存储。一次上传供整个房间观看。成员通过房间码以昵称加入，控制事件按房间串行处理，断线重连时恢复最新状态。弹幕即时广播，暂停期间也可以发送。
 
+大厅支持粘贴房间码或邀请链接，预览房名和创建人后可用昵称加入。公开房间支持搜索和分页，列表加载时可以随时切换页面。登录后可在「我的房间」绑定本机的访客身份，保留原有房主权限。放映室的邀请票可以复制链接，上传完成后其他成员的片单自动更新。
+
 ## 运行
 
 需要 Go 1.25、Node 22.12+、PostgreSQL 和私有 S3 兼容存储。后端实行单实例房间广播。创建一个属于月映的空数据库，赋予其账号建表权限。服务启动时执行幂等建表。以下 PowerShell 配置中的示例值需按自己的环境填写。
@@ -16,7 +18,7 @@ $env:ALLOWED_ORIGINS='http://localhost:5173,https://your-site.vercel.app,https:/
 go run .
 ```
 
-默认端口 8080，可配置 PORT 和 LISTEN_HOST。Vercel 的项目根选 web，构建使用 npm run build，输出 dist。设置 VITE_API_URL 为实际 Go 服务的 HTTPS 根地址。开发时在 web 执行 npm ci 和 npm run dev。未指定构建期地址时，可在客户端进房页的「连接设置」填写服务地址。WebSocket 自动从同一地址派生。浏览器邀请地址为网站根地址加 ?room=房间码。
+默认端口 8080，可配置 PORT 和 LISTEN_HOST。Vercel 的项目根选 web，构建使用 npm run build，输出 dist。设置 VITE_API_URL 为实际 Go 服务的 HTTPS 根地址。开发时在 web 执行 npm ci 和 npm run dev。未指定构建期地址时，可在客户端大厅顶栏的「个人与连接设置」填写服务地址。WebSocket 自动从同一地址派生。浏览器邀请地址为网站根地址加 ?room=房间码。
 
 存储端 CORS 允许实际客户端来源、PUT/GET/HEAD、Content-Type、Authorization 和 Range，暴露 ETag、Content-Length、Content-Range、Accept-Ranges。App 端应按真机 WebView 实际 Origin 配置。不要把存储密钥打进客户端。仅本机模拟器可在存储配置中使用 localHTTP。内测使用房间邀请和访客凭据，建房接口默认开放；对公网发布应先限制建房和上传入口。
 

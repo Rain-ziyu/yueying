@@ -138,6 +138,7 @@ func (a *app) routes() http.Handler {
 	r.Get("/api/v1/account/providers", a.wrap(false, a.providers))
 	r.Post("/api/v1/account/oauth/start", a.wrap(false, a.socialStart))
 	r.Post("/api/v1/account/oauth/finish", a.wrap(false, a.socialFinish))
+	r.Get("/api/v1/rooms/{invite}", a.wrap(false, a.preview))
 	r.Get("/api/v1/rooms", a.wrap(false, a.directory))
 	r.Get("/api/v1/room", a.wrap(true, a.roomInfo))
 	r.Post("/api/v1/room/settings", a.wrap(true, a.settings))
@@ -175,6 +176,8 @@ func (a *app) join(w http.ResponseWriter, r *http.Request, _ identity) error {
 			p.Name = user.Name
 		}
 	}
+	p.Name = strings.TrimSpace(p.Name)
+	p.Invite = strings.ToLower(strings.TrimSpace(p.Invite))
 	if len([]rune(p.Name)) < 1 || len([]rune(p.Name)) > 40 {
 		return bad("请输入 1–40 字昵称")
 	}
