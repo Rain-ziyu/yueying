@@ -12,6 +12,7 @@ import {
   type RemoteTrackPublication,
 } from "livekit-client";
 import { endpoint } from "./api";
+import CallToggle from "./CallToggle.vue";
 import CallTrack from "./CallTrack.vue";
 
 const props = defineProps<{
@@ -249,52 +250,32 @@ function resumeAudio() {
 <template>
   <section class="room-call" aria-label="房间通话">
     <div class="call-controls">
-      <button
-        class="invite-link"
-        :aria-pressed="mic"
-        :disabled="!micAllowed || !mediaMic"
+      <CallToggle
+        kind="mic"
+        :active="mic"
+        :pending="micPending"
+        :blocked="!micAllowed ? '已禁言' : undefined"
+        :unavailable="!mediaMic"
         @click="micWanted = !micWanted"
-      >
-        {{
-          !micAllowed
-            ? "已禁言"
-            : micPending
-              ? "取消开启麦克风"
-              : mic
-                ? "关闭麦克风"
-                : "开启麦克风"
-        }}
-      </button>
-      <button
-        class="invite-link"
-        :aria-pressed="speaker"
+      />
+      <CallToggle
+        kind="speaker"
+        :active="speaker"
         @click="speaker = !speaker"
-      >
-        {{ speaker ? "关闭语音扬声器" : "开启语音扬声器" }}
-      </button>
-      <button
-        class="invite-link"
-        :disabled="!cameraAllowed || !mediaCamera"
-        :aria-pressed="camera"
+      />
+      <CallToggle
+        kind="camera"
+        :active="camera"
+        :pending="cameraPending"
+        :blocked="!cameraAllowed ? '摄像头未授权' : undefined"
+        :unavailable="!mediaCamera"
         @click="cameraWanted = !cameraWanted"
-      >
-        {{
-          !cameraAllowed
-            ? "摄像头未授权"
-            : cameraPending
-              ? "取消开启摄像头"
-              : camera
-                ? "关闭摄像头"
-                : "开启摄像头"
-        }}
-      </button>
-      <button
-        class="invite-link"
-        :aria-pressed="showCameras"
+      />
+      <CallToggle
+        kind="receiveVideo"
+        :active="showCameras"
         @click="showCameras = !showCameras"
-      >
-        {{ showCameras ? "暂停接收画面" : "接收成员画面" }}
-      </button>
+      />
       <button
         v-if="needsGesture && speaker"
         class="invite-link"

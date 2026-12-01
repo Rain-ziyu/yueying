@@ -20,7 +20,9 @@ async function request(path, token, body) {
 }
 
 const browser = await chromium.launch({
-  ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : {channel:"chrome"}),
+  ...(process.env.CHROME_BIN
+    ? { executablePath: process.env.CHROME_BIN }
+    : { channel: "chrome" }),
   args: [
     "--use-fake-device-for-media-stream",
     "--use-fake-ui-for-media-stream",
@@ -62,6 +64,12 @@ async function join(member) {
   return page;
 }
 const button = (page, name) => page.getByRole("button", { name, exact: true });
+async function checkIcon(page, label, icon, pressed) {
+  const toggle = button(page, label);
+  await toggle.locator("svg.lucide-" + icon).waitFor();
+  assert.equal(await toggle.getAttribute("aria-pressed"), String(pressed));
+  assert.equal(await toggle.innerText(), "");
+}
 const hearing = (page, number) =>
   page.waitForFunction(
     (count) =>
@@ -99,6 +107,31 @@ try {
     [owner, guest, listener].map(join),
   );
   await hearing(sender, 1);
+  await checkIcon(host, "关闭麦克风", "mic", true);
+  await checkIcon(sender, "已禁言", "mic-off", false);
+  assert.ok(await button(sender, "已禁言").isDisabled());
+  await checkIcon(host, "开启摄像头", "video-off", false);
+  await checkIcon(host, "关闭语音扬声器", "volume-2", true);
+  await checkIcon(host, "暂停接收画面", "monitor-play", true);
+  await audience.setViewportSize({ width: 320, height: 740 });
+  const bounds = await audience
+    .locator(".call-controls .call-toggle")
+    .evaluateAll((els) =>
+      els.map((el) => {
+        const { y, right, width, height } = el.getBoundingClientRect();
+        return { y, right, width, height };
+      }),
+    );
+  assert.equal(bounds.length, 4);
+  assert.ok(
+    bounds.every(
+      (b) =>
+        b.y === bounds[0].y &&
+        b.right <= 320 &&
+        b.width >= 44 &&
+        b.height >= 44,
+    ),
+  );
   assert.equal(await sender.evaluate(() => window.testDevices.length), 0);
   await grant("chat", true);
   await hearing(host, 1);
@@ -112,6 +145,7 @@ try {
   );
   await button(sender, "开启摄像头").click();
   await watching(host);
+  await checkIcon(sender, "关闭摄像头", "video", true);
   await watching(audience);
   if (forceRelay) {
     for (const page of [host, sender, audience]) {
@@ -144,6 +178,7 @@ try {
     }
   }
   await button(host, "暂停接收画面").click();
+  await checkIcon(host, "接收成员画面", "monitor-off", false);
   await host.waitForFunction(() => !document.querySelector(".camera-tile"));
   await hearing(host, 1);
   await button(host, "接收成员画面").click();
@@ -152,10 +187,12 @@ try {
   await audience.waitForFunction(
     () => !document.querySelector(".call-tracks audio"),
   );
+  await checkIcon(audience, "开启语音扬声器", "volume-x", false);
   await button(audience, "开启语音扬声器").click();
   await hearing(audience, 2);
   await button(host, "关闭麦克风").click();
   await released(host, "audio");
+  await checkIcon(host, "开启麦克风", "mic-off", false);
   await button(host, "开启麦克风").click();
   await hearing(audience, 2);
   const { self: third } = await request("room", listener.token);

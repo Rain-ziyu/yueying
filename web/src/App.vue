@@ -19,6 +19,7 @@ import {
 } from "@lucide/vue";
 import { api, endpoint, constrainedNetwork, upload, type Member, type UploadPhase } from "./api";
 import { useRoomVoice } from "./voice";
+import CallToggle from "./CallToggle.vue";
 import RoomCall from "./RoomCall.vue";
 import AccountMenu from "./AccountMenu.vue";
 import { session, accountApi, accountJoin } from "./account";
@@ -1039,12 +1040,14 @@ onUnmounted(() => {
         ><i></i>{{ connected ? "已连接" : "连接中…" }}</span
       >
       <div v-if="voiceAvailable" class="invite-tools" aria-label="房间语音">
-        <button class="invite-link" :aria-pressed="mic" :disabled="!can('chat')" @click="toggleMic">
-          {{ !can('chat') ? '已禁言' : pending ? '取消开启麦克风' : mic ? '关闭麦克风' : '开启麦克风' }}
-        </button>
-        <button class="invite-link" :aria-pressed="speaker" @click="toggleSpeaker">
-          {{ speaker ? '关闭语音扬声器' : '开启语音扬声器' }}
-        </button>
+        <CallToggle
+          kind="mic"
+          :active="mic"
+          :pending="pending"
+          :blocked="!can('chat') ? '已禁言' : undefined"
+          @click="toggleMic"
+        />
+        <CallToggle kind="speaker" :active="speaker" @click="toggleSpeaker" />
         <button v-if="needsGesture && (speaker || mic)" class="invite-link" @click="resumeAudio">启用设备音频</button>
         <small v-if="hint" role="status">{{ hint }}</small>
       </div>
