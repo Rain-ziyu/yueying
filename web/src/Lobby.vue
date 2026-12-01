@@ -1,10 +1,25 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { ArrowRight, Moon, Plus, Settings, Sun } from "@lucide/vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
+import {
+  ArrowRight,
+  GripVertical,
+  Moon,
+  Plus,
+  Settings,
+  Sun,
+} from "@lucide/vue";
 import { api, endpoint, configureEndpoint, type Member } from "./api";
 import AccountMenu from "./AccountMenu.vue";
 import { accountApi, accountJoin, session, readSession } from "./account";
 import { saved, remember, forget, guestRooms, type Saved } from "./rooms";
+import { restoreRoomOrder, vRoomOrder } from "./roomOrder";
 import DialogPanel from "./DialogPanel.vue";
 import { useThemeReveal } from "./themeReveal";
 const emit = defineEmits<{ enter: [member: Member] }>();
@@ -55,6 +70,51 @@ const theme = ref(
 );
 const draftNick = ref(""),
   draftTheme = ref(theme.value);
+
+const orderKey = computed(
+  () => `yueying-room-order:${service.value}:${session.value?.id ?? "guest"}`,
+);
+const sortStatus = ref("");
+function moveRoom(from: number, to: number) {
+  if (from === to || !recent.value[from] || !recent.value[to]) return;
+  const [room] = recent.value.splice(from, 1);
+  recent.value.splice(to, 0, room);
+  sortStatus.value = `「${room.title}」已排到第 ${to + 1} 位`;
+  try {
+    localStorage.setItem(
+      orderKey.value,
+      JSON.stringify(recent.value.map((r) => r.invite)),
+    );
+  } catch {
+    sortStatus.value += "，当前浏览器无法保存排序";
+  }
+}
+async function moveWithKey(event: KeyboardEvent, index: number) {
+  const handle = event.currentTarget as HTMLButtonElement;
+  const list = handle.closest<HTMLElement>(".cards")!;
+  const columns = getComputedStyle(list).gridTemplateColumns.split(" ").length;
+  const steps: Record<string, number> = {
+    ArrowLeft: -1,
+    ArrowRight: 1,
+    ArrowUp: -columns,
+    ArrowDown: columns,
+  };
+  if (!(event.key in steps)) return;
+  event.preventDefault();
+  const next = index + steps[event.key];
+  if (next < 0 || next >= list.children.length) return;
+  moveRoom(index, next);
+  await nextTick();
+  handle.focus({ preventScroll: true });
+}
+function lightCard(event: PointerEvent) {
+  if (event.pointerType === "touch") return;
+  const card = (event.target as HTMLElement).closest<HTMLElement>(".card");
+  if (!card) return;
+  const rect = card.getBoundingClientRect();
+  card.style.setProperty("--spot-x", `${event.clientX - rect.left}px`);
+  card.style.setProperty("--spot-y", `${event.clientY - rect.top}px`);
+}
 
 function cleanCode(raw: string) {
   let value = raw.trim();
@@ -362,10 +422,15 @@ watch(
         }
       }
       if (!ctrl.signal.aborted)
-        recent.value = [
-          ...verified,
-          ...cloud.filter((r) => !verified.some((g) => g.invite === r.invite)),
-        ];
+        recent.value = restoreRoomOrder(
+          [
+            ...verified,
+            ...cloud.filter(
+              (r) => !verified.some((g) => g.invite === r.invite),
+            ),
+          ],
+          orderKey.value,
+        );
     } catch (e) {
       if (!ctrl.signal.aborted) mineError.value = message(e);
     } finally {
@@ -444,7 +509,7 @@ onMounted(() => {
         <AccountMenu />
       </div>
     </header>
-    <main class="wrap motion-lobby">
+    <main class="wrap motion-lobby" @pointermove.passive="lightCard">
       <section v-if="mode === 'home'" class="hero">
         <div class="hero-copy">
           <h1>
@@ -494,6 +559,7 @@ onMounted(() => {
       <p v-if="codeError && mode !== 'home'" role="alert" class="inline-error">
         {{ codeError }}
       </p>
+      <span class="sort-status" role="status">{{ sortStatus }}</span>
       <section v-if="mode !== 'public'" class="shelf">
         <div class="section-head">
           <h2>我的房间</h2>
@@ -504,26 +570,41 @@ onMounted(() => {
             查看全部 →
           </button>
         </div>
-        <div v-if="recent.length" class="cards">
-          <button
-            v-for="r in mode === 'home' ? recent.slice(0, 2) : recent"
+        <div v-if="recent.length" v-room-order="moveRoom" class="cards">
+          <div
+            v-for="(r, index) in mode === 'home' ? recent.slice(0, 2) : recent"
             :key="r.invite"
-            class="card"
-            :disabled="busy"
-            @click="openRecent(r)"
+            class="room-tile"
           >
-            <i class="thumb"></i
-            ><span
-              ><strong>{{ r.title }}</strong
-              ><small>{{
-                r.guest && session
-                  ? "绑定到此账号并进入"
-                  : r.owner
-                    ? "我创建的房间"
-                    : "我加入的房间"
-              }}</small></span
-            ><b>›</b>
-          </button>
+            <button
+              class="card"
+              :class="{ sortable: recent.length > 1 }"
+              :disabled="busy"
+              @click="openRecent(r)"
+            >
+              <i class="thumb"></i
+              ><span
+                ><strong>{{ r.title }}</strong>
+                <small>{{
+                  r.guest && session
+                    ? "绑定到此账号并进入"
+                    : r.owner
+                      ? "我创建的房间"
+                      : "我加入的房间"
+                }}</small> </span
+              ><b v-if="recent.length === 1" aria-hidden="true">›</b>
+            </button>
+            <button
+              v-if="recent.length > 1"
+              type="button"
+              class="sort-grip"
+              :aria-label="`调整「${r.title}」顺序，方向键移动`"
+              title="长按拖动，或用方向键调整顺序"
+              @keydown="moveWithKey($event, index)"
+            >
+              <GripVertical aria-hidden="true" />
+            </button>
+          </div>
         </div>
         <p v-else-if="mineError" role="status">
           {{ mineError }} <button @click="mineReload++">重试</button>

@@ -43,7 +43,7 @@
   --line: #45424d;
   --accent: #c8bcf6;
   --on-accent: #231d37;
-  --art: url("./art/seaside-night.webp");
+  --art: var(--seaside-night);
   --soft: #393343;
 }
 .dark.letter {
@@ -523,5 +523,98 @@ select {
   *::after {
     transition: none !important;
     animation: none !important;
+  }
+}
+
+.room-tile {
+  position: relative;
+  min-width: 0;
+}
+.room-tile .card {
+  height: 100%;
+}
+.card.sortable {
+  padding-right: 50px;
+}
+.sort-grip {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  translate: 0 -50%;
+  width: 44px;
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  color: var(--sub);
+}
+.sort-grip:active {
+  cursor: grabbing;
+}
+.sort-placeholder {
+  opacity: 0.45;
+}
+.sort-chosen .card {
+  border-color: var(--accent);
+}
+.sort-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.card {
+  position: relative;
+  isolation: isolate;
+}
+@media (hover: hover) and (pointer: fine) {
+  .card::before,
+  .card::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.16s ease-out;
+    background: radial-gradient(
+      circle 130px at var(--spot-x, 50%) var(--spot-y, 50%),
+      var(--accent),
+      transparent
+    );
+  }
+  .card::before {
+    z-index: -1;
+  }
+  .card::after {
+    inset: -1px;
+    padding: 1px;
+    mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    mask-composite: exclude;
+  }
+  .card:enabled:hover {
+    background-color: var(--surface);
+  }
+  .card:enabled:hover::before {
+    opacity: 0.16;
+  }
+  .card:enabled:hover::after {
+    opacity: 0.85;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card::before,
+  .card::after {
+    background-position: center;
+    background-image: none;
+  }
+  .card:enabled:hover {
+    border-color: var(--accent);
   }
 }

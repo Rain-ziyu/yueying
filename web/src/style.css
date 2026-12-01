@@ -1,4 +1,5 @@
 :root {
+  --seaside-night: url("./art/seaside-night.webp");
   color-scheme: light;
   --paper: #f6f4ef;
   --card: #fffefa;
@@ -1468,7 +1469,7 @@ progress::-moz-progress-bar {
 .room-shortcuts,.invite-actions {display:flex;align-items:center;gap:12px;margin:10px 0}
 .room-shortcuts{display:none}
 .invite-pass {border-radius:12px;overflow:hidden;background:var(--soft);margin:16px 0}
-.pass-art {height:110px;background:url("./art/seaside-night.webp") 70% center/cover}
+.pass-art {height:110px;background:var(--seaside-night) 70% center/cover}
 .invite-pass strong,.invite-pass small,.invite-pass b {display:block;margin:8px 18px}
 .invite-pass b {font:600 18px var(--mono);padding-bottom:14px;letter-spacing:.08em}
 .invite-pass + .invite-actions + .copy-feedback {position:static;max-width:100%}

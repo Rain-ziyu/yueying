@@ -11,6 +11,7 @@
     "desktop": "tauri build",
     "harmony": "npm run build && node scripts/harmony.mjs",
     "test:lobby": "node scripts/test-lobby-navigation.mjs",
+    "test:room-order": "node scripts/test-room-order.mjs",
     "test:room-header": "node scripts/test-room-header.mjs",
     "test:call": "node scripts/test-room-call.mjs"
   },
@@ -20,11 +21,13 @@
     "@capacitor/ios": "7.4.3",
     "@lucide/vue": "^1.81.0",
     "livekit-client": "2.25.0",
+    "sortablejs": "1.15.6",
     "vue": "3.5.22"
   },
   "devDependencies": {
     "@capacitor/cli": "7.4.3",
     "@tauri-apps/cli": "2.9.4",
+    "@types/sortablejs": "1.15.8",
     "@vitejs/plugin-vue": "6.0.1",
     "playwright-core": "1.65.1",
     "prettier": "^3.6.2",
