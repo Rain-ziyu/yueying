@@ -99,7 +99,9 @@ try {
         return v && !v.paused && v.currentTime >= 5;
       });
       assert.ok(!videoRequests.some(r => r.url === "/default"));
-      await page.getByLabel("本机画质").selectOption("default");
+      await page.locator(".player").hover();
+      await page.getByLabel("本机画质",{exact:true}).click();
+      await page.getByRole("button",{name:"原画",exact:true}).click();
       await page.waitForFunction(() => document.querySelector("video")?.videoHeight === 540);
     }
     assert.equal(jobs, 0);

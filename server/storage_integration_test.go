@@ -79,6 +79,7 @@ func TestStorageSwitch(t *testing.T) {
 	}
 	room := call("rooms", "", map[string]string{"name": "房主"}, 200)
 	owner := room["token"].(string)
+	call("room/settings", owner, map[string]any{"title": "观影房间", "defaults": map[string]bool{}}, 200)
 	peer := call("join", "", map[string]any{"name": "朋友", "invite": room["invite"]}, 200)["token"].(string)
 	other := call("rooms", "", map[string]string{"name": "另一房间"}, 200)["token"].(string)
 	guestInfo := call("room", peer, nil, 200)["self"].(map[string]any)

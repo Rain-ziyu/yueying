@@ -66,3 +66,17 @@ CREATE TABLE IF NOT EXISTS media_deletions (
 ALTER TABLE assets ADD COLUMN IF NOT EXISTS low_status text NOT NULL DEFAULT '';
 ALTER TABLE assets ADD COLUMN IF NOT EXISTS low_id text REFERENCES assets(id);
 CREATE INDEX IF NOT EXISTS assets_low_pending ON assets(id) WHERE low_status IN ('queued','processing');
+
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS default_permissions jsonb NOT NULL DEFAULT '{"play":true,"pause":true,"forward":true,"back":true,"chat":true,"camera":true,"upload":true,"select":true,"rate":true}';
+
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS shared_upload boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS shared_parts (
+ asset text NOT NULL REFERENCES assets(id) ON DELETE CASCADE, n int NOT NULL,
+ digest text NOT NULL, sealed boolean NOT NULL DEFAULT false, direct boolean NOT NULL DEFAULT false, PRIMARY KEY(asset,n)
+);
+
+ALTER TABLE shared_parts ADD COLUMN IF NOT EXISTS direct boolean NOT NULL DEFAULT false;
+
+-- Existing memberships may already have individually assigned grants.
+ALTER TABLE members ADD COLUMN IF NOT EXISTS customized_grants boolean NOT NULL DEFAULT true;
+ALTER TABLE members ALTER COLUMN customized_grants SET DEFAULT false;

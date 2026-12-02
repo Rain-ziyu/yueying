@@ -38,6 +38,8 @@ func (a *app) expireRoom(c context.Context) (bool, error) {
 		return true, tx.Commit(c)
 	}
 	statements := []string{
+		`insert into media_deletions(store,object_key,upload_id,next_try)
+ select a.store,a.object_key||'/chunks/'||p.n::text,'',now()+interval '25 minutes' from shared_parts p join assets a on a.id=p.asset where a.room=$1 and not a.ready on conflict do nothing`,
 		`insert into media_deletions(store,object_key,upload_id)
  select store,object_key,case when ready then '' else upload_id end from assets where room=$1
  union select l.store,l.object_key,'' from locations l join assets a on a.id=l.asset where a.room=$1 on conflict do nothing`,

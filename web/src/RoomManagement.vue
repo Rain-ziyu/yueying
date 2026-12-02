@@ -21,6 +21,18 @@ const title = ref(props.info.title),
 type Person = Access & { name: string };
 const list = ref<Person[]>([]),
   selected = ref(props.focus);
+const defaults = ref({...props.info.defaults});
+const confirming = ref("");
+async function transfer(id:string) {
+  busy.value=true;
+  error.value="";
+  try {
+    await api("room/transfer",props.member,{id});
+    emit("update");
+    emit("close");
+  } catch(e) {error.value=e instanceof Error?e.message:String(e)}
+  finally {busy.value=false;confirming.value=""}
+}
 const loading = ref(true);
 let request = 0;
 async function load() {
@@ -58,6 +70,7 @@ async function save() {
     await api("room/settings", props.member, {
       title: title.value,
       listed: listed.value,
+      ...(props.info.self.role==="owner" && {defaults:defaults.value}),
     });
     notice.value = "房间设置已保存";
     emit("update");
@@ -67,7 +80,7 @@ async function save() {
     busy.value = false;
   }
 }
-async function change(p: Person, action: Ability) {
+async function change(p: Person, action: Ability | "manage") {
   busy.value = true;
   error.value = notice.value = "";
   try {
@@ -113,7 +126,9 @@ async function change(p: Person, action: Ability) {
         <label class="room-title-field"
           >房间名称<input v-model="title" required maxlength="60"
         /></label>
-        <div class="settings-actions">
+        <details v-if="info.self.role==='owner'" class="default-grants"><summary>新成员默认权限</summary>
+          <div class="grants"><label v-for="(label,key) in labels" :key="key"><input type="checkbox" v-model="defaults[key]"/>{{label}}</label></div>
+        </details><div class="settings-actions">
           <label class="listing-switch"
             ><input type="checkbox" v-model="listed" />在公开大厅展示</label
           >
@@ -129,7 +144,7 @@ async function change(p: Person, action: Ability) {
         <template v-else-if="list.length"
           ><select v-model="selected" aria-label="选择成员">
             <option v-for="p in list" :key="p.id" :value="p.id">
-              {{ p.name }} · {{ online.includes(p.id) ? "在线" : "离线" }} ·
+              {{ p.name }} · {{p.role==="owner" ? "房主" : p.role==="manager" ? "管理员" : "成员"}} · {{ online.includes(p.id) ? "在线" : "离线" }} ·
               {{ p.id.slice(0, 4) }}
             </option>
           </select>
@@ -141,11 +156,17 @@ async function change(p: Person, action: Ability) {
             <label v-for="(label, key) in labels" v-show="key !== 'camera' || cameraAvailable" :key="key" class="option"
               ><input
                 type="checkbox"
-                :checked="!!p.permissions[key]"
-                :disabled="busy"
+                :checked="p.role!=='member' || !!p.permissions[key]"
+                :disabled="busy || p.role!=='member'"
                 @change="change(p, key)"
               />{{ label }}</label
             >
+            <template v-if="info.self.role==='owner'">
+              <label><input type="checkbox" :checked="p.role==='manager'" :disabled="busy" @change="change(p,'manage')"/>房间管理员</label>
+              <button v-if="confirming!==p.id" type="button" class="invite-link" @click="confirming=p.id">转让房主</button>
+              <div v-else><p>将房主转让给 {{p.name}}？确认后由对方管理房主身份。</p>
+                <button :disabled="busy" @click="transfer(p.id)">确认转让</button><button @click="confirming=''">取消</button></div>
+            </template>
           </div>
           <small>关闭「发送弹幕」即可禁言。</small></template
         >
