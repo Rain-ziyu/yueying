@@ -32,7 +32,27 @@ type playbackSample struct {
 	Position float64 `json:"position"`
 	Phase    string  `json:"phase"`
 }
+type transferSnapshot struct {
+	Asset string `json:"asset,omitempty"`
+	Name  string `json:"name"`
+	Phase string `json:"phase"`
+	Size  int64  `json:"size"`
+	Sent  int64  `json:"sent"`
+}
+
+func (t *transferSnapshot) valid() bool {
+	if t == nil || len(t.Asset) > 64 || t.Size <= 0 || t.Size > 8<<30 || t.Sent < 0 || t.Sent > t.Size || len(t.Name) == 0 || len(t.Name) > 512 {
+		return false
+	}
+	switch t.Phase {
+	case "准备上传", "正在上传", "正在校验", "上传失败", "已暂停":
+		return true
+	}
+	return false
+}
+
 type participant struct {
+	Upload *transferSnapshot `json:"upload,omitempty"`
 	access
 	Playback *playbackSample `json:"playback"`
 	Name     string          `json:"name"`
@@ -208,10 +228,11 @@ func (a *app) live(w http.ResponseWriter, r *http.Request) {
 	}
 	lastCheck := time.Now()
 	var lastProbe int64
-	var lastSample, nextVoice time.Time
+	var lastSample, lastUpload, nextVoice time.Time
 	for {
 		var m struct {
 			Type, Text, Action string
+			Upload             *transferSnapshot
 			Playback           *playbackSample
 			Replay             bool
 			State              state
@@ -252,9 +273,26 @@ func (a *app) live(w http.ResponseWriter, r *http.Request) {
 				p.sample(m.Playback, lr.state.Asset)
 				lr.presence()
 			}
+		case "uploadProgress":
+			if time.Since(lastUpload) >= 350*time.Millisecond {
+				lastUpload = time.Now()
+				if m.Upload.valid() && p.member.allows("upload") {
+					p.member.Upload = m.Upload
+				} else if p.member.Upload != nil {
+					p.member.Upload = nil
+				} else {
+					break
+				}
+				lr.presence()
+			}
 		case "latency":
 			if m.Probe > 0 && m.Probe == lastProbe && m.RTT != nil && *m.RTT >= 0 && *m.RTT <= 120000 {
 				p.sample(m.Playback, lr.state.Asset)
+				if m.Upload.valid() && p.member.allows("upload") {
+					p.member.Upload = m.Upload
+				} else {
+					p.member.Upload = nil
+				}
 				first := p.member.RTT == nil
 				p.member.RTT = m.RTT
 				p.member.asOf = time.Now()

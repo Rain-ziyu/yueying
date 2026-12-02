@@ -145,6 +145,7 @@ func (a *app) routes() http.Handler {
 	r.Get("/api/v1/room", a.wrap(true, a.roomInfo))
 	r.Post("/api/v1/room/settings", a.wrap(true, a.settings))
 	r.Get("/api/v1/room/members", a.wrap(true, a.roomMembers))
+	r.Post("/api/v1/room/transfer", a.wrap(true, a.transferOwner))
 	r.Post("/api/v1/room/permission", a.wrap(true, a.permission))
 	r.Post("/api/v1/rooms", a.wrap(false, a.join))
 	r.Post("/api/v1/join", a.wrap(false, a.join))
@@ -153,6 +154,7 @@ func (a *app) routes() http.Handler {
 	r.Post("/api/v1/assets/{id}/low", a.wrap(true, a.requestLow))
 	r.Post("/api/v1/assets/{id}/transcode", a.wrap(true, a.queueTranscode))
 	r.Get("/api/v1/assets", a.wrap(true, a.list))
+	r.Get("/api/v1/assets/{id}/chunks/{n}", a.wrap(true, a.readChunk))
 	r.Get("/api/v1/assets/{id}/play", a.wrap(true, a.play))
 	r.Get("/api/v1/media/{identity}/*", a.mediaSignal)
 	r.Get("/api/v1/live", a.live)
@@ -211,10 +213,10 @@ func (a *app) join(w http.ResponseWriter, r *http.Request, _ identity) error {
 		return e
 	}
 	if user.ID == "" {
-		_, e = tx.Exec(c, "insert into members(token,room,nickname) values($1,$2,$3)", hash(t), id, p.Name)
+		_, e = tx.Exec(c, "insert into members(token,room,nickname,permissions) select $1,id,$3,default_permissions from rooms where id=$2", hash(t), id, p.Name)
 	} else {
 		var key string
-		e = tx.QueryRow(c, `insert into members(token,room,nickname,account_id) values($1,$2,$3,$4)
+		e = tx.QueryRow(c, `insert into members(token,room,nickname,account_id,permissions) select $1,id,$3,$4,default_permissions from rooms where id=$2
  on conflict(room,account_id) where account_id is not null do update set account_id=excluded.account_id returning token,nickname`, hash(t), id, p.Name, user.ID).Scan(&key, &p.Name)
 		if e == nil {
 			t, e = roomSession(c, tx, session, key)

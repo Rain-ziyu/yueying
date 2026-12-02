@@ -226,9 +226,9 @@ func (a *app) claim(w http.ResponseWriter, r *http.Request, _ identity) error {
 	if other != "" {
 		// Preserve the account membership and its live session keys on other devices.
 		// An owner credential can upgrade it; a prior grant can populate a fresh membership.
-		res, err := tx.Exec(c, `update members dest set permissions=case when r.owner_token=dest.token then dest.permissions else src.permissions end
+		res, err := tx.Exec(c, `update members dest set customized_grants=case when r.owner_token=dest.token then dest.customized_grants else src.customized_grants end, permissions=case when r.owner_token=dest.token then dest.permissions else src.permissions end
    from members src,rooms r where src.token=$1 and src.account_id is null and dest.token=$2 and r.id=src.room
-   and (r.owner_token=src.token or r.owner_token=dest.token or dest.permissions='{}')`, key, other)
+   and (r.owner_token=src.token or r.owner_token=dest.token or not dest.customized_grants or dest.permissions='{}')`, key, other)
 		if err != nil {
 			return err
 		}

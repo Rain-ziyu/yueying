@@ -18,6 +18,7 @@ func (a *app) begin(w http.ResponseWriter, r *http.Request, u identity) error {
 		Name       string
 		Bytes      int64
 		Protocols  []string
+		ShareParts bool
 		PrepareLow bool
 	}
 	if e := body(r, &p); e != nil {
@@ -48,12 +49,14 @@ func (a *app) begin(w http.ResponseWriter, r *http.Request, u identity) error {
 	if e != nil {
 		return e
 	}
-	_, e = a.db.Exec(c, "insert into assets(id,room,owner_token,name,bytes,store,object_key,upload_id,low_status) values($1,$2,$3,$4,$5,$6,$7,$8,case when $9 then 'on_upload' else '' end)", id, u.room, u.token, p.Name, p.Bytes, store, key, upload, p.PrepareLow)
+	_, supportsShare := stagingStore(s)
+	shared := supportsShare && p.ShareParts
+	_, e = a.db.Exec(c, "insert into assets(id,room,owner_token,name,bytes,store,object_key,upload_id,shared_upload,low_status) values($1,$2,$3,$4,$5,$6,$7,$8,$10,case when $9 then 'on_upload' else '' end)", id, u.room, u.token, p.Name, p.Bytes, store, key, upload, p.PrepareLow, shared)
 	if e != nil {
 		s.abort(c, key, upload)
 		return e
 	}
-	return respond(w, map[string]any{"id": id, "protocol": s.protocolName(), "partSize": partSize})
+	return respond(w, map[string]any{"id": id, "protocol": s.protocolName(), "partSize": partSize, "shared": shared})
 }
 func (a *app) upload(w http.ResponseWriter, r *http.Request, u identity) error {
 	if !u.allows("upload") && chi.URLParam(r, "op") != "cancel" {
@@ -68,8 +71,8 @@ func (a *app) upload(w http.ResponseWriter, r *http.Request, u identity) error {
 	defer tx.Rollback(c)
 	var store, key, uid string
 	var size int64
-	var ready, queueLow bool
-	e = tx.QueryRow(c, "select store,object_key,upload_id,bytes,ready from assets where id=$1 and owner_token=$2 for update", id, u.token).Scan(&store, &key, &uid, &size, &ready)
+	var ready, queueLow, shared bool
+	e = tx.QueryRow(c, "select store,object_key,upload_id,bytes,ready,shared_upload from assets where id=$1 and owner_token=$2 for update", id, u.token).Scan(&store, &key, &uid, &size, &ready, &shared)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return fault{404, "上传不存在"}
 	}
@@ -86,14 +89,37 @@ func (a *app) upload(w http.ResponseWriter, r *http.Request, u identity) error {
 	if s == nil {
 		return errors.New("missing store")
 	}
+	if shared && (op == "complete" || op == "cancel") {
+		_, e = tx.Exec(c, `insert into media_deletions(store,object_key,upload_id,next_try)
+    select $1,$2::text||'/chunks/'||n::text,'',now()+interval '25 minutes' from shared_parts where asset=$3 on conflict do nothing`, store, key, id)
+		if e != nil {
+			return e
+		}
+	}
 	switch op {
-	case "part":
-		var p struct{ Number int }
+	case "part", "seal":
+		var p struct {
+			Number int
+			Digest string
+		}
 		if e = body(r, &p); e != nil {
 			return e
 		}
 		if p.Number < 1 || int64(p.Number) > (size+partSize-1)/partSize {
 			return bad("分片越界")
+		}
+		if shared {
+			result, err := sharePart(c, tx, s, id, key, uid, p.Number, size, p.Digest, op == "seal")
+			if err != nil {
+				return err
+			}
+			if err = tx.Commit(c); err != nil {
+				return err
+			}
+			return respond(w, result)
+		}
+		if op == "seal" {
+			return bad("上传协议不支持")
 		}
 		url, e := s.part(c, key, uid, p.Number)
 		if e != nil {
@@ -171,7 +197,8 @@ func (a *app) list(w http.ResponseWriter, r *http.Request, u identity) error {
 }
 func (a *app) play(w http.ResponseWriter, r *http.Request, u identity) error {
 	var store, key string
-	e := a.db.QueryRow(r.Context(), "select f.store,f.object_key from assets a join assets f on f.id=case when $3='low' then a.low_id else coalesce(a.playable_id,a.id) end and f.room=a.room where a.room=$1 and a.id=$2 and a.ready and f.ready", u.room, chi.URLParam(r, "id"), r.URL.Query().Get("quality")).Scan(&store, &key)
+	var bytes int64
+	e := a.db.QueryRow(r.Context(), "select f.store,f.object_key,f.bytes from assets a join assets f on f.id=case when $3='low' then a.low_id else coalesce(a.playable_id,a.id) end and f.room=a.room where a.room=$1 and a.id=$2 and a.ready and f.ready", u.room, chi.URLParam(r, "id"), r.URL.Query().Get("quality")).Scan(&store, &key, &bytes)
 	if e != nil {
 		return fault{404, "片源不可用"}
 	}
@@ -184,5 +211,5 @@ func (a *app) play(w http.ResponseWriter, r *http.Request, u identity) error {
 		return e
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	return respond(w, map[string]any{"url": url, "ttl": 3600})
+	return respond(w, map[string]any{"url": url, "ttl": 3600, "bytes": bytes})
 }

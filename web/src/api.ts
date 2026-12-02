@@ -53,6 +53,7 @@ type Upload = {
   id: string;
   protocol: string;
   partSize: number;
+  shared?: boolean;
   hashes?: Record<number, string>;
 };
 async function digest(bytes: BufferSource) {
@@ -113,6 +114,8 @@ export async function upload(
   progress: (phase: UploadPhase, bytes: number, transferred?: number) => void,
   signal: AbortSignal,
   prepareLow = false,
+  shareParts = false,
+  started?: (sharedID:string)=>void,
 ) {
   const key = [
     "upload",
@@ -131,7 +134,7 @@ export async function upload(
         {
           name: file.name,
           bytes: file.size,
-          prepareLow,
+          prepareLow, shareParts,
           protocols: ["s3-multipart-v1", "kodo-multipart-v2"],
         },
         signal,
@@ -139,6 +142,7 @@ export async function upload(
   localStorage.setItem(key, JSON.stringify(job));
   if (!["s3-multipart-v1", "kodo-multipart-v2"].includes(job.protocol))
     throw Error("请更新客户端以使用当前存储");
+  started?.(job.shared ? job.id : "");
   const path = "uploads/" + job.id + "/";
   // If completion succeeded before the response was lost, retrying it is safe.
   let parts: { PartNumber: number }[];
@@ -173,19 +177,29 @@ export async function upload(
   signal.throwIfAborted();
   signal.addEventListener("abort", stop, { once: true });
   let next = 1;
-  async function sendOnce(number: number, chunk: Blob) {
-    const { url, headers } = await api<{
+  async function sendOnce(number: number, chunk: Blob, digest:string) {
+    const { url, headers, sealed, finalPart } = await api<{
+      finalPart?: {url:string;headers?:Record<string,string>};
+      sealed?:boolean;
       url: string;
       headers?: Record<string, string>;
-    }>(path + "part", member, { number }, batch.signal);
+    }>(path + "part", member, { number,digest }, batch.signal);
+    const sendFinal = (part:{url:string;headers?:Record<string,string>}) =>
+      putPart(part.url,part.headers,chunk,batch.signal,()=>{});
+    if (finalPart) {await sendFinal(finalPart);return}
+    if (sealed) return;
     await putPart(url, headers, chunk, batch.signal, (bytes) =>
       report(number, bytes),
     );
+    if (job.shared) {
+      const receipt=await api<true | {finalPart:{url:string;headers?:Record<string,string>}}>(path+"seal",member,{number,digest},batch.signal);
+      if(receipt!==true && receipt.finalPart) await sendFinal(receipt.finalPart);
+    }
   }
-  async function send(number: number, chunk: Blob) {
+  async function send(number: number, chunk: Blob, digest:string) {
     for (let attempt = 0; ; attempt++) {
       try {
-        await sendOnce(number, chunk);
+        await sendOnce(number, chunk,digest);
         return;
       } catch (err) {
         batch.signal.throwIfAborted();
@@ -227,8 +241,9 @@ export async function upload(
         delete hashes[number];
         localStorage.setItem(key, JSON.stringify(job));
       }
-      const [checksum] = await Promise.all([hash, send(number, chunk)]);
-      hashes[number] = checksum;
+      const checksum = job.shared ? await hash : "";
+      const [verified] = await Promise.all([hash, send(number, chunk,checksum)]);
+      hashes[number] = verified;
       localStorage.setItem(key, JSON.stringify(job));
       report(number, chunk.size);
     }

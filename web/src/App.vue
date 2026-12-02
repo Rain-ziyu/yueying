@@ -19,6 +19,7 @@ import {
 } from "@lucide/vue";
 import { api, endpoint, constrainedNetwork, HttpError, upload, type Member, type UploadPhase } from "./api";
 import { useRoomVoice } from "./voice";
+import { hasOffline, offlineFile, removeOffline, saveOffline, saveShared } from "./offline";
 import CallToggle from "./CallToggle.vue";
 import AccountMenu from "./AccountMenu.vue";
 import { session, accountApi, accountJoin } from "./account";
@@ -53,6 +54,7 @@ const manage = ref(false),
 const can = (ability: Ability) =>
   !!info.value &&
   (info.value.self.role !== "member" || !!info.value.self.permissions[ability]);
+const canManage = computed(() => info.value?.self.role === "owner" || info.value?.self.role === "manager");
 const voiceAvailable = ref(false);
 const mediaMode = ref(false), mediaTicket = ref(""), mediaIdentity = ref("");
 function mediaReady() {
@@ -81,6 +83,7 @@ const assets = ref<
   duration = ref(0),
   wide = ref(false);
 type Transfer = {
+  asset?:string;
   name: string;
   size: number;
   sent: number;
@@ -91,6 +94,7 @@ type Transfer = {
 const transfer = ref<Transfer | null>(null);
 const busy = ref(false);
 const prepareLow = ref(false);
+const shareParts = ref(true);
 const lowLabels: Record<string, string> = {
   queued: "省流版排队中",
   processing: "正在生成省流版",
@@ -160,6 +164,7 @@ let socket: WebSocket | undefined,
   seq = 0,
   request = 0;
 type Participant = Access & {
+  upload?: Transfer;
   name: string;
   rtt: number | null;
   playback?: {
@@ -172,6 +177,27 @@ type Participant = Access & {
   };
 };
 const members = ref<Participant[]>([]);
+const roomTransfers = computed(() => {
+  const rows = members.value.flatMap(p => p.id !== info.value?.self.id && p.upload && !assets.value.some(a=>a.id===p.upload?.asset)
+    ? [{key:p.id, who:p.name, job:p.upload}] : []);
+  const own = transfer.value;
+  if (own && own.phase !== "上传完成") rows.unshift({key:"self", who:"我", job:own});
+  return rows;
+});
+function uploadSnapshot() {
+  const t = transfer.value;
+  if (!t || t.phase === "上传完成") return null;
+  return {name:t.name,size:t.size,sent:t.sent,phase:t.phase,asset:t.asset};
+}
+let lastUploadMessage = "";
+function reportUpload() {
+  if (!connected.value || socket?.readyState !== WebSocket.OPEN) return;
+  const upload = uploadSnapshot();
+  const message = upload ? JSON.stringify({type:"uploadProgress", upload}) : "";
+  if (message === lastUploadMessage) return;
+  socket.send(message || JSON.stringify({type:"uploadProgress", upload:null}));
+  lastUploadMessage = message;
+}
 const ahead = ref(0),
   waiting = ref(false),
   blocked = ref(false),
@@ -409,6 +435,41 @@ function enter(m: Member) {
   reloadInfo().catch(fail);
   connect();
 }
+const localCopies = ref<Record<string,boolean>>({});
+const caching = ref<{id:string; done:number; total:number}>();
+let cacheTask: AbortController | undefined;
+let objectURL = "";
+let damagedOffline = "";
+function releaseVideoURL() {
+  if (objectURL) URL.revokeObjectURL(objectURL);
+  objectURL="";
+}
+async function cacheVideo(id:string, sharedBytes?:number) {
+  const m=member.value;
+  if (!m || cacheTask) return;
+  const task=new AbortController();
+  cacheTask=task;
+  caching.value={id, done:0,total:0};
+  try {
+    const progress=(done:number,total:number)=>{
+      if(cacheTask===task) caching.value={id,done,total};
+    };
+    if(sharedBytes) await saveShared(m,id,sharedBytes,task.signal,progress);
+    else await saveOffline(m,id,task.signal,progress);
+    if (m===member.value) {
+      localCopies.value[id]=true;
+      if (damagedOffline===id) damagedOffline="";
+      if (state.value.asset===id && activeQuality==="default" && !objectURL && !opening)
+        await source(id,"default",true);
+    }
+  } catch(e) {
+    if(!task.signal.aborted) fail(e instanceof DOMException && e.name==="QuotaExceededError" ? "设备空间不足，无法完整离线" : e);
+  } finally {if(cacheTask===task){caching.value=undefined;cacheTask=undefined}}
+}
+async function clearCopy(id:string) {
+  const m=member.value;
+  if(m && await removeOffline(m,id) && m===member.value) delete localCopies.value[id];
+}
 let listRequest=0;
 async function refresh() {
   const current = member.value;
@@ -420,6 +481,11 @@ async function refresh() {
     const id=state.value.asset;
     const previous=assets.value.find(a=>a.id===id);
     assets.value = list ?? [];
+    for (const asset of assets.value) {
+      void hasOffline(current,asset.id).then(exists=>{
+        if (n===listRequest && member.value===current && exists) localCopies.value[asset.id]=true;
+      }).catch(()=>{});
+    }
     tryPreparedLow();
     if (previous && previous.transcode !== "ready" &&
         assets.value.find(a => a.id === id)?.transcode === "ready" &&
@@ -431,6 +497,7 @@ function connect() {
   if (!member.value) return;
   const ws = new WebSocket(endpoint.replace(/^http/, "ws") + "/api/v1/live");
   socket = ws;
+  lastUploadMessage = "";
   let synced = false;
   const clockSamples: { rtt: number; offset: number }[] = [];
   let probe = 0,
@@ -475,7 +542,7 @@ function connect() {
       if (m.probe === probe)
         ws.send(
           JSON.stringify({
-            type: "latency",
+            type: "latency", upload: uploadSnapshot(),
             probe,
             rtt: Math.round(rtt),
             playback: samplePlayback(),
@@ -602,7 +669,7 @@ function stopRecovery() {
   recoveryTimer = 0;
 }
 function wantsPreparedLow() {
-  return quality.value === "auto" && !lowFailed && (preferLow || constrainedNetwork());
+  return quality.value === "auto" && !objectURL && !lowFailed && (preferLow || constrainedNetwork());
 }
 function tryPreparedLow() {
   const id = state.value.asset;
@@ -676,8 +743,14 @@ async function source(id: string, mode: Quality = initialQuality(id), force = fa
     const playURL = (q: Quality) => api<{ url: string; ttl: number }>(
       "assets/" + id + "/play" + (q === "low" ? "?quality=low" : ""), member.value);
     let result;
+    const local = damagedOffline !== id && member.value && (mode==="default" || quality.value==="auto")
+      ? await offlineFile(member.value,id).catch(()=>undefined) : undefined;
+    if (nonce !== request || id !== state.value.asset) return;
     try {
-      result = await playURL(mode);
+      if (local) {
+        result={url:URL.createObjectURL(local),ttl:Infinity};
+        mode="default";
+      } else result = await playURL(mode);
     } catch (error) {
       if (nonce !== request || id !== state.value.asset) return;
       if (quality.value !== "auto" || mode !== "low" || !(error instanceof HttpError) || error.status !== 404) throw error;
@@ -687,10 +760,13 @@ async function source(id: string, mode: Quality = initialQuality(id), force = fa
       result = await playURL(mode);
     }
     if (nonce !== request || id !== state.value.asset || !video.value) return;
+    releaseVideoURL();
+    if(local) objectURL=result.url;
     loaded = id;
     activeQuality = mode;
     if (quality.value === "auto" || recoveryAttempts)
       qualityNote.value = quality.value === "auto" && mode === "low" ? "自动画质 · 当前使用 360p 省流版" : "";
+    if(local) qualityNote.value="正在使用本机离线片源";
     expiresAt = Date.now() + result.ttl * 1000;
     needsSeek = true;
     ahead.value = position.value = duration.value = 0;
@@ -707,6 +783,12 @@ async function source(id: string, mode: Quality = initialQuality(id), force = fa
 function mediaError() {
   const v = video.value;
   if (!v?.error || !loaded || loaded !== state.value.asset || opening) return;
+  if(objectURL){
+    damagedOffline=loaded;
+    void source(loaded,activeQuality,true).catch(fail);
+    qualityNote.value="本机片源无法播放，正在切换在线版本";
+    return;
+  }
   if (v.error.code === MediaError.MEDIA_ERR_NETWORK && recoveryAttempts < 2) {
     if (recoveryTimer) return;
     const id = loaded;
@@ -848,6 +930,25 @@ function control(p: Partial<State>) {
   );
 }
 const controlsVisible = ref(false);
+const qualityMenu = ref<HTMLDetailsElement>();
+const qualityLabels: Record<Preference,string> = {auto:"自动", default:"原画", low:"360p"};
+const showComments = ref(true);
+function playerKey(e:KeyboardEvent) {
+  revealControls();
+  if(e.target!==stage.value || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  switch(e.key.toLowerCase()) {
+    case " ":case "k":e.preventDefault();toggle();break;
+    case "d":e.preventDefault();showComments.value=!showComments.value;break;
+  }
+}
+function chooseQuality(q: Preference) {
+  if (qualityMenu.value) {
+    qualityMenu.value.open = false;
+    qualityMenu.value.querySelector("summary")?.focus();
+  }
+  void setQuality(q);
+}
+
 let controlsTimer = 0;
 function revealControls() {
   clearTimeout(controlsTimer);
@@ -928,7 +1029,7 @@ async function runUpload(file = pendingFile) {
           current.bytesPerSecond = Math.round(transferred / seconds);
       },
       controller.signal,
-      prepareLow.value,
+      prepareLow.value, shareParts.value, id=>{current.asset=id},
     );
     if (controller.signal.aborted) return;
     current.sent = file.size;
@@ -973,6 +1074,7 @@ function leave() {
   text.value="";wide.value=false;
   prepareLow.value = false;
   resetAssetQuality();
+  cacheTask?.abort();cacheTask=undefined;caching.value=undefined;localCopies.value={};releaseVideoURL();damagedOffline="";
   pendingFile = undefined;
   uploadController?.abort();
   uploadController = undefined;
@@ -1066,6 +1168,7 @@ onMounted(() => {
       enter(m);
   }
   tick = window.setInterval(() => {
+    reportUpload();
     displayClock.value = performance.timeOrigin + performance.now() + offset;
     // This also catches slow startup on browsers without Network Information API.
     const v = video.value;
@@ -1114,18 +1217,6 @@ onUnmounted(() => {
       <span class="connection" :class="{ online: connected }"
         ><i></i>{{ connected ? "已连接" : "连接中…" }}</span
       >
-      <div v-if="voiceAvailable" class="invite-tools" aria-label="房间语音">
-        <CallToggle
-          kind="mic"
-          :active="mic"
-          :pending="pending"
-          :blocked="!can('chat') ? '已禁言' : undefined"
-          @click="toggleMic"
-        />
-        <CallToggle kind="speaker" :active="speaker" @click="toggleSpeaker" />
-        <button v-if="needsGesture && (speaker || mic)" class="invite-link" @click="resumeAudio">启用设备音频</button>
-        <small v-if="hint" role="status">{{ hint }}</small>
-      </div>
       <div class="invite-tools">
         <button
           v-if="session && !member.accountId"
@@ -1136,7 +1227,7 @@ onUnmounted(() => {
         </button>
         <button class="invite-link" @click="copyNotice='';manualCopy='';panel='invite'"><LinkIcon/>邀请朋友</button>
         <button
-          v-if="info?.self.role === 'owner'"
+          v-if="canManage"
           class="invite-link"
           aria-haspopup="dialog"
           @click="showPermissions('')"
@@ -1165,16 +1256,8 @@ onUnmounted(() => {
           />
         </div>
     </DialogPanel>
-    <RoomCall
-      v-if="mediaMode"
-      :identity="mediaIdentity"
-      :ticket="mediaTicket"
-      :mic-allowed="can('chat')"
-      :camera-allowed="can('camera')"
-      @ready="mediaReady"
-    />
     <RoomManagement
-      v-if="manage && info?.self.role === 'owner'"
+      v-if="manage && info && canManage"
       :member="member"
       :info="info"
       :camera-available="mediaMode"
@@ -1185,13 +1268,14 @@ onUnmounted(() => {
     />
     <div class="layout">
       <section class="screen-column" aria-label="放映区">
+        <div id="room-camera-tracks"></div>
         <div
           ref="stage"
           class="player"
           :class="{ wide }"
           @pointermove="$event.pointerType !== 'touch' && revealControls()"
           @focusin="revealControls"
-          @keydown="revealControls"
+          tabindex="0" aria-label="视频播放器，空格播放暂停，D 开关弹幕" @keydown="playerKey"
         >
           <div class="stage">
             <video
@@ -1254,7 +1338,7 @@ onUnmounted(() => {
               </div>
             </div>
             <div
-              v-for="c in chats"
+              v-for="c in (showComments ? chats : [])"
               :key="c.id"
               class="bullet"
               :style="{ top: 6 + c.line * 13 + '%' }"
@@ -1323,11 +1407,12 @@ onUnmounted(() => {
               <small v-if="state.asset" class="buffer-info"
                 >已缓冲 {{ Math.floor(ahead) }} 秒</small
               >
-              <select v-if="state.asset" aria-label="本机画质" title="只调整本机画质" :value="quality" @change="setQuality(($event.target as HTMLSelectElement).value as Preference)">
-                <option value="auto">自动画质</option>
-                <option value="default">默认画质</option>
-                <option value="low">省流 · 360p</option>
-              </select>
+              <details v-if="state.asset" class="quality-menu" ref="qualityMenu" @keydown.esc.prevent="qualityMenu!.open=false" @focusout="e => {if (!qualityMenu?.contains(e.relatedTarget as Node) && qualityMenu) qualityMenu.open=false}">
+                <summary aria-label="本机画质">{{qualityLabels[quality]}} ▴</summary>
+                <div class="quality-options" aria-label="画质选项"><strong>本机画质</strong>
+                  <button v-for="(label,q) in qualityLabels" :key="q" :aria-pressed="quality===q" @click="chooseQuality(q)">{{label}}<Check v-if="quality===q"/></button>
+                </div>
+              </details>
               <select
                 aria-label="倍速"
                 :disabled="!connected || !can('rate')"
@@ -1352,12 +1437,13 @@ onUnmounted(() => {
             </div>
           </div>
         </div>
+        <div class="watch-actions">
         <div class="room-shortcuts"><button class="invite-link" @click="panel='members'">在线成员 · {{members.length}}</button><button class="invite-link" @click="panel='sources'">房间片源</button></div>
-        <p v-if="qualityNote" role="status">{{ qualityNote }}</p>
+
         <form class="chat" @submit.prevent="chat">
-          <label for="danmaku"><MessageSquare />弹幕</label
+          <button type="button" class="danmaku-toggle" :aria-pressed="showComments" :title="showComments ? '隐藏本机弹幕' : '显示本机弹幕'" @click="showComments=!showComments"><MessageSquare />弹幕</button
           ><input
-            id="danmaku"
+            id="danmaku" aria-label="弹幕内容"
             v-model="text"
             maxlength="200"
             :disabled="!can('chat')"
@@ -1370,6 +1456,42 @@ onUnmounted(() => {
             发送<Send />
           </button>
         </form>
+        <div id="room-call-tools" class="watch-call-tools"></div>
+              <div v-if="voiceAvailable" class="legacy-call-tools" aria-label="房间语音">
+        <CallToggle
+          kind="mic"
+          :active="mic"
+          :pending="pending"
+          :blocked="!can('chat') ? '已禁言' : undefined"
+          @click="toggleMic"
+        />
+        <CallToggle kind="speaker" :active="speaker" @click="toggleSpeaker" />
+      </div>
+        </div>
+        <div id="room-call-status" class="call-notices">
+          <template v-if="voiceAvailable">
+        <button v-if="needsGesture && (speaker || mic)" class="invite-link" @click="resumeAudio">启用设备音频</button>
+        <small v-if="hint" role="status">{{ hint }}</small>
+          </template>
+        </div>
+        <p v-if="qualityNote" role="status">{{ qualityNote }}</p>
+            <RoomCall
+      v-if="mediaMode"
+      :identity="mediaIdentity"
+      :ticket="mediaTicket"
+      :mic-allowed="can('chat')"
+      :camera-allowed="can('camera')"
+      @ready="mediaReady"
+    />
+
+        <div v-if="caching" class="transfer-strip"><strong>正在离线到本机</strong><progress :value="caching.done" :max="caching.total || 1"/><small>{{sizeLabel(caching.done)}} / {{sizeLabel(caching.total)}}</small><button class="invite-link" @click="cacheTask?.abort()">取消下载</button></div>
+        <section v-if="roomTransfers.length" class="transfer-strip" aria-label="房间上传动态">
+          <div v-for="item in roomTransfers" :key="item.key">
+            <span>{{item.who}} · {{item.job.phase}}</span><strong>{{item.job.name}}</strong>
+            <b>{{Math.floor(item.job.sent * 100 / item.job.size)}}%</b>
+            <progress :value="item.job.sent" :max="item.job.size" />
+          </div>
+        </section>
         <small v-if="status" class="notice" role="status">{{ status }}</small>
       </section>
       <component :is="panel==='members'||panel==='sources'?DialogPanel:'aside'" class="library"
@@ -1385,7 +1507,7 @@ onUnmounted(() => {
                 <div>
                   <strong>{{ person.name }}</strong>
                   <small
-                    >{{ person.role === "owner" ? "房主" : "成员"
+                    >{{ person.role === "owner" ? "房主" : person.role === "manager" ? "管理员" : "成员"
                     }}{{ info?.self.id === person.id ? " · 我" : "" }}</small
                   >
                 </div>
@@ -1394,7 +1516,7 @@ onUnmounted(() => {
               <div class="member-side">
                 <b>{{ person.rtt == null ? "待测量" : person.rtt + " ms" }}</b>
                 <button
-                  v-if="info?.self.role === 'owner' && person.role === 'member'"
+                  v-if="canManage && person.role === 'member'"
                   aria-haspopup="dialog"
                   @click="panel=null;showPermissions(person.id)"
                 >
@@ -1412,6 +1534,7 @@ onUnmounted(() => {
           <input type="checkbox" v-model="prepareLow" :disabled="busy" />
           上传后提前生成 360p 省流版
         </label>
+        <label v-if="can('upload')" class="prepare-low"><input type="checkbox" v-model="shareParts" :disabled="busy"/>允许成员提前下载已上传分片</label>
         <label class="pick" :class="{ busy }"
           ><input
             type="file"
@@ -1428,6 +1551,19 @@ onUnmounted(() => {
                 : "上传本地视频"
           }}</span>
         </label>
+        <div class="list-heading">
+          <h3>播放列表</h3>
+          <div class="playlist-tools">
+            <span>{{ assets.length }} 部</span>
+            <button
+              aria-label="刷新列表"
+              title="刷新列表"
+              @click="refresh().catch(fail)"
+            >
+              <RefreshCw />
+            </button>
+          </div>
+        </div>
         <div
           v-if="transfer"
           class="transfer"
@@ -1459,20 +1595,12 @@ onUnmounted(() => {
           <small v-if="transfer.phase === '已暂停'">继续时会复用已完成的分片。</small>
           <p v-if="transfer.error" role="alert">{{ transfer.error }}</p>
         </div>
-        <div class="list-heading">
-          <h3>播放列表</h3>
-          <div class="playlist-tools">
-            <span>{{ assets.length }} 部</span>
-            <button
-              aria-label="刷新列表"
-              title="刷新列表"
-              @click="refresh().catch(fail)"
-            >
-              <RefreshCw />
-            </button>
-          </div>
+        <div v-for="item in roomTransfers.filter(i=>i.key!=='self')" :key="item.key" class="transfer">
+          <strong>{{item.who}} · {{ item.job.phase }}</strong><p>{{item.job.name}}</p>
+          <button v-if="item.job.asset && !localCopies[item.job.asset]" class="invite-link" :disabled="!!caching" @click="cacheVideo(item.job.asset,item.job.size)">同步下载到本机</button>
+          <progress :value="item.job.sent" :max="item.job.size"/><small>{{sizeLabel(item.job.sent)}} / {{sizeLabel(item.job.size)}}</small>
         </div>
-        <p v-if="!assets.length" class="empty-list"><FolderOpen />暂无片源</p>
+        <p v-if="!assets.length && !roomTransfers.length" class="empty-list"><FolderOpen />暂无片源</p>
         <div
           v-for="a in assets"
           :key="a.id"
@@ -1494,6 +1622,11 @@ onUnmounted(() => {
               }}</small><small v-if="a.lowStatus">{{ lowLabels[a.lowStatus] }}</small></span
             ><Check v-if="state.asset === a.id" class="check" />
           </button>
+          <div class="offline-tools">
+            <template v-if="caching?.id===a.id"><progress :value="caching.done" :max="caching.total||1"/><button @click="cacheTask?.abort()">取消下载</button></template>
+            <button v-else-if="localCopies[a.id]" @click="clearCopy(a.id).catch(fail)">已离线 · 移除</button>
+            <button v-else :disabled="!!caching" @click="cacheVideo(a.id)">离线到本机</button>
+          </div>
           <button
             v-if="!a.transcode"
             class="transcode"

@@ -14,10 +14,10 @@ export const labels = {
 export type Ability = keyof typeof labels;
 export type Access = {
   id: string;
-  role: "owner" | "legacy" | "member";
-  permissions: Partial<Record<Ability, boolean>>;
+  role: "owner" | "manager" | "legacy" | "member";
+  permissions: Partial<Record<Ability | "manage", boolean>>;
 };
-export type RoomInfo = { title: string; listed: boolean; self: Access };
+export type RoomInfo = { title: string; listed: boolean; defaults?: Partial<Record<Ability,boolean>>; self: Access };
 export type Saved = { member: Member; title: string; role: Access["role"] };
 function prefix() {
   return "yueying-room:" + endpoint + ":";

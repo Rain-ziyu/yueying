@@ -249,7 +249,7 @@ function resumeAudio() {
 
 <template>
   <section class="room-call" aria-label="房间通话">
-    <div class="call-controls">
+    <Teleport to="#room-call-tools"><div class="call-controls">
       <CallToggle
         kind="mic"
         :active="mic"
@@ -276,6 +276,8 @@ function resumeAudio() {
         :active="showCameras"
         @click="showCameras = !showCameras"
       />
+    </div></Teleport>
+    <Teleport to="#room-call-status">
       <button
         v-if="needsGesture && speaker"
         class="invite-link"
@@ -289,8 +291,7 @@ function resumeAudio() {
       <button v-if="failed" class="invite-link" @click="reconnect++">
         重新连接通话
       </button>
-    </div>
-    <div class="call-tracks">
+    </Teleport><Teleport to="#room-camera-tracks"><div v-if="tracks.length" class="call-tracks">
       <CallTrack
         v-for="item in tracks"
         :key="item.id"
@@ -298,7 +299,7 @@ function resumeAudio() {
         :label="item.label"
         :local="item.local"
       />
-    </div>
+    </div></Teleport>
   </section>
 </template>
 
@@ -310,7 +311,7 @@ function resumeAudio() {
   align-items: center;
   gap: 0.5rem;
 }
-.call-controls { gap: 3px; }
+.call-controls { gap: 8px; justify-content: flex-end; }
 .call-controls small { margin-inline-start: 5px; color: var(--muted); }
 .room-call {
   margin: 0 0 .65rem;
