@@ -1542,6 +1542,36 @@ progress::-moz-progress-bar {
 .cinema-room .library.motion-dialog{padding:0}
 .room-shortcuts,.invite-actions {display:flex;align-items:center;gap:12px;margin:10px 0}
 .room-shortcuts{display:none}
+.watch-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.watch-actions .chat, .watch-actions .room-shortcuts { margin: 0; min-width: 0; }
+.watch-call-tools, .call-notices { display: flex; align-items: center; gap: 8px; }
+.watch-call-tools:empty, .call-notices:empty { display: none; }
+.watch-call-tools .call-toggle { min-width: 40px; min-height: 40px; }
+.call-notices { flex-wrap: wrap; color: var(--muted); margin-block: 6px; }
+@media (max-width: 960px) {
+  .watch-actions .chat { grid-column: 1 / -1; grid-row: 2; }
+  .watch-actions .room-shortcuts { grid-column: 1; grid-row: 1; gap: 6px; flex-wrap: wrap; }
+  .watch-actions .room-shortcuts button { white-space: nowrap; padding-inline: 8px; min-height: 44px; }
+  .watch-call-tools { grid-column: 2; grid-row: 1; }
+  .watch-call-tools .call-toggle { min-width: 44px; min-height: 44px; }
+}
+@media (max-width: 460px) {
+  .watch-actions:has(.call-controls) .room-shortcuts { display: contents; }
+  .watch-actions:has(.call-controls) .room-shortcuts button { justify-self: start; }
+  .watch-actions:has(.call-controls) .room-shortcuts button:first-child { grid-column: 1 / -1; grid-row: 1; }
+  .watch-actions:has(.call-controls) .room-shortcuts button:last-child { grid-column: 1; grid-row: 2; }
+  .watch-actions:has(.call-controls) .watch-call-tools { grid-row: 2; }
+  .watch-actions:has(.call-controls) .chat { grid-row: 3; }
+}
+@media (max-width: 360px) {
+  .watch-call-tools .call-controls { max-width: 96px; }
+}
 .invite-pass {border-radius:12px;overflow:hidden;background:var(--soft);margin:16px 0}
 .pass-art {height:110px;background:var(--art) 70% center/cover}
 .invite-pass strong,.invite-pass small,.invite-pass b {display:block;margin:8px 18px}

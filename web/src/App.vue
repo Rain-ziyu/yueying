@@ -1041,18 +1041,6 @@ onUnmounted(() => {
       <span class="connection" :class="{ online: connected }"
         ><i></i>{{ connected ? "已连接" : "连接中…" }}</span
       >
-      <div v-if="voiceAvailable" class="invite-tools" aria-label="房间语音">
-        <CallToggle
-          kind="mic"
-          :active="mic"
-          :pending="pending"
-          :blocked="!can('chat') ? '已禁言' : undefined"
-          @click="toggleMic"
-        />
-        <CallToggle kind="speaker" :active="speaker" @click="toggleSpeaker" />
-        <button v-if="needsGesture && (speaker || mic)" class="invite-link" @click="resumeAudio">启用设备音频</button>
-        <small v-if="hint" role="status">{{ hint }}</small>
-      </div>
       <div class="invite-tools">
         <button
           v-if="session && !member.accountId"
@@ -1092,14 +1080,6 @@ onUnmounted(() => {
           />
         </div>
     </DialogPanel>
-    <RoomCall
-      v-if="mediaMode"
-      :identity="mediaIdentity"
-      :ticket="mediaTicket"
-      :mic-allowed="can('chat')"
-      :camera-allowed="can('camera')"
-      @ready="mediaReady"
-    />
     <RoomManagement
       v-if="manage && info?.self.role === 'owner'"
       :member="member"
@@ -1112,6 +1092,7 @@ onUnmounted(() => {
     />
     <div class="layout">
       <section class="screen-column" aria-label="放映区">
+        <div id="room-camera-tracks"></div>
         <div
           ref="stage"
           class="player"
@@ -1278,24 +1259,50 @@ onUnmounted(() => {
             </div>
           </div>
         </div>
-        <div class="room-shortcuts"><button class="invite-link" @click="panel='members'">在线成员 · {{members.length}}</button><button class="invite-link" @click="panel='sources'">房间片源</button></div>
+        <div class="watch-actions">
+          <div class="room-shortcuts">
+            <button class="invite-link" @click="panel='members'">在线成员 · {{members.length}}</button>
+            <button class="invite-link" @click="panel='sources'">房间片源</button>
+          </div>
+          <form class="chat" @submit.prevent="chat">
+            <label for="danmaku"><MessageSquare />弹幕</label
+            ><input
+              id="danmaku"
+              v-model="text"
+              maxlength="200"
+              :disabled="!can('chat')"
+              :placeholder="can('chat') ? '发一条实时弹幕' : '当前已禁言'"
+            />
+            <button
+              :disabled="!connected || !text.trim() || !can('chat')"
+              aria-label="发送"
+            >
+              发送<Send />
+            </button>
+          </form>
+          <div id="room-call-tools" class="watch-call-tools" aria-label="房间通话" role="group">
+            <template v-if="voiceAvailable">
+              <CallToggle kind="mic" :active="mic" :pending="pending"
+                :blocked="!can('chat') ? '已禁言' : undefined" @click="toggleMic" />
+              <CallToggle kind="speaker" :active="speaker" @click="toggleSpeaker" />
+            </template>
+          </div>
+        </div>
+        <div id="room-call-status" class="call-notices">
+          <template v-if="voiceAvailable">
+            <button v-if="needsGesture && (speaker || mic)" class="invite-link" @click="resumeAudio">启用设备音频</button>
+            <small v-if="hint" role="status">{{ hint }}</small>
+          </template>
+        </div>
+        <RoomCall
+          v-if="mediaMode"
+          :identity="mediaIdentity"
+          :ticket="mediaTicket"
+          :mic-allowed="can('chat')"
+          :camera-allowed="can('camera')"
+          @ready="mediaReady"
+        />
         <p v-if="qualityNote" role="status">{{ qualityNote }}</p>
-        <form class="chat" @submit.prevent="chat">
-          <label for="danmaku"><MessageSquare />弹幕</label
-          ><input
-            id="danmaku"
-            v-model="text"
-            maxlength="200"
-            :disabled="!can('chat')"
-            :placeholder="can('chat') ? '发一条实时弹幕' : '当前已禁言'"
-          />
-          <button
-            :disabled="!connected || !text.trim() || !can('chat')"
-            aria-label="发送"
-          >
-            发送<Send />
-          </button>
-        </form>
         <small v-if="status" class="notice" role="status">{{ status }}</small>
       </section>
       <component :is="panel==='members'||panel==='sources'?DialogPanel:'aside'" class="library"

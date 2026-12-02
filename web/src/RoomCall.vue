@@ -248,7 +248,7 @@ function resumeAudio() {
 </script>
 
 <template>
-  <section class="room-call" aria-label="房间通话">
+  <Teleport to="#room-call-tools">
     <div class="call-controls">
       <CallToggle
         kind="mic"
@@ -276,21 +276,25 @@ function resumeAudio() {
         :active="showCameras"
         @click="showCameras = !showCameras"
       />
-      <button
-        v-if="needsGesture && speaker"
-        class="invite-link"
-        @click="resumeAudio"
-      >
-        播放房间语音
-      </button>
-      <small v-if="status || micError || cameraError" role="status">{{
-        [status, micError, cameraError].filter(Boolean).join(" · ")
-      }}</small>
-      <button v-if="failed" class="invite-link" @click="reconnect++">
-        重新连接通话
-      </button>
     </div>
-    <div class="call-tracks">
+  </Teleport>
+  <Teleport to="#room-call-status">
+    <button
+      v-if="needsGesture && speaker"
+      class="invite-link"
+      @click="resumeAudio"
+    >
+      播放房间语音
+    </button>
+    <small v-if="status || micError || cameraError" role="status">{{
+      [status, micError, cameraError].filter(Boolean).join(" · ")
+    }}</small>
+    <button v-if="failed" class="invite-link" @click="reconnect++">
+      重新连接通话
+    </button>
+  </Teleport>
+  <Teleport to="#room-camera-tracks">
+    <div v-if="tracks.length" class="call-tracks">
       <CallTrack
         v-for="item in tracks"
         :key="item.id"
@@ -299,7 +303,7 @@ function resumeAudio() {
         :local="item.local"
       />
     </div>
-  </section>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -310,11 +314,8 @@ function resumeAudio() {
   align-items: center;
   gap: 0.5rem;
 }
-.call-controls { gap: 3px; }
-.call-controls small { margin-inline-start: 5px; color: var(--muted); }
-.room-call {
-  margin: 0 0 .65rem;
-}
+.call-controls { justify-content: flex-end; }
+.call-tracks { margin-bottom: .65rem; }
 .camera-tile {
   margin-top: 0.5rem;
 }
