@@ -1,5 +1,30 @@
 # 月映公网内测部署
 
+## 大陆访问入口与视频直读
+
+Web 构建支持将 `VITE_API_URL` 设为 `same-origin`。在可从目标运营商直连的 HTTPS 主机上发布整个 `web/dist/`，首页、登录 API 和房间 WebSocket 就可以共用一个域名。原有分开部署的站点继续使用完整 API 地址。原生安装包使用客户端可达的完整 HTTPS API 地址。
+
+例如 Caddy 与 Go 服务部署在同一台机器时，可使用以下配置。替换站点名和静态目录，并把 `ALLOWED_ORIGINS` 和第三方登录回调白名单配置为实际域名。
+
+```caddyfile
+watch.example.com {
+    encode zstd gzip
+    handle /api/v1/* {
+        reverse_proxy 127.0.0.1:8080
+    }
+    handle {
+        root * /srv/yueying/web/dist
+        @assets path /assets/*
+        header @assets Cache-Control "public, max-age=31536000, immutable"
+        header / Cache-Control "no-cache"
+        header /index.html Cache-Control "no-cache"
+        file_server
+    }
+}
+```
+
+播放器仍从对象存储签名地址读取视频。部署时分别从大陆宽带和手机数据网络测试首页、WebSocket，以及签名视频地址的首帧和拖动。切换存储时保留老片源所在存储的配置；新增存储只影响新上传，已有视频需要复制并验证。启用通话时另行验证 TURN 端口。使用七牛大陆 CDN 时，加速域名须符合其[域名接入要求](https://developer.qiniu.com/fusion/4939/the-domain-name-to-access)。
+
 ## 当前无卡部署方案
 
 - Web 使用 [月映 GitHub Pages](https://rain-ziyu.github.io/yueying/)，从 gh-pages 分支根目录发布。在 web 下运行 npm ci 与 npm run build，把 dist 内容发布到该分支。上线后设置 VITE_API_URL 为实际 Go 服务域名并重新构建。
