@@ -38,7 +38,9 @@ try {
       return route.fulfill({ json: responses[path] ?? [] });
     });
     const disconnected = Promise.withResolvers();
+    const live = Promise.withResolvers();
     await page.routeWebSocket("**/api/v1/live", (socket) => {
+      live.resolve(socket);
       socket.onClose(disconnected.resolve);
       socket.send(
         JSON.stringify({
@@ -95,10 +97,20 @@ try {
     const night = await palette();
     assert.equal(night[0], "dark");
     assert.notEqual(night[1], initial[1]);
-    assert.equal(await page.locator(".call-controls .call-toggle").count(), 4);
-    for (const toggle of await page
-      .locator(".call-controls .call-toggle")
-      .all()) {
+    const visibleControls = page.locator("#room-call-tools .call-toggle:visible");
+    assert.equal(await visibleControls.count(), 0);
+    const socket = await live.promise;
+    socket.send(JSON.stringify({
+      type: "state", now: Date.now(),
+      state: { version: 1, asset: "", playing: false, position: 0, rate: 1, at: Date.now() }
+    }));
+    await page.getByText("已连接", {exact: true}).waitFor();
+    await page.getByText("正在连接通话…", {exact: true}).waitFor();
+    assert.equal(await visibleControls.count(), 0);
+    socket.send(JSON.stringify({type: "voiceAvailable"}));
+    await visibleControls.first().waitFor();
+    assert.equal(await visibleControls.count(), 2);
+    for (const toggle of await visibleControls.all()) {
       const icon = await toggle.locator(":scope > svg").boundingBox();
       const target = await toggle.boundingBox();
       assert.ok(icon.width <= 18 && target.width >= 44 && target.height >= 44);

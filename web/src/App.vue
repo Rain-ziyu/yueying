@@ -1280,7 +1280,7 @@ onUnmounted(() => {
               发送<Send />
             </button>
           </form>
-          <div id="room-call-tools" class="watch-call-tools" aria-label="房间通话" role="group">
+          <div v-show="connected" id="room-call-tools" class="watch-call-tools" aria-label="房间通话" role="group">
             <template v-if="voiceAvailable">
               <CallToggle kind="mic" :active="mic" :pending="pending"
                 :blocked="!can('chat') ? '已禁言' : undefined" @click="toggleMic" />
@@ -1288,7 +1288,7 @@ onUnmounted(() => {
             </template>
           </div>
         </div>
-        <div id="room-call-status" class="call-notices">
+        <div v-show="connected" id="room-call-status" class="call-notices">
           <template v-if="voiceAvailable">
             <button v-if="needsGesture && (speaker || mic)" class="invite-link" @click="resumeAudio">启用设备音频</button>
             <small v-if="hint" role="status">{{ hint }}</small>

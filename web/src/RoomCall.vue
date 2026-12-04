@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from "vue";
 import {
+  ConnectionState,
   Room,
   RoomEvent,
   Track,
@@ -23,6 +24,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ ready: [] }>();
 const room = shallowRef<Room>();
+const callReady = ref(false);
 const reconnect = ref(0),
   failed = ref(false),
   status = ref("正在连接通话…");
@@ -87,6 +89,7 @@ watch(
 watch(
   [() => props.ticket, reconnect],
   async ([ticket], _, cleanup) => {
+    callReady.value = false;
     failed.value = false;
     status.value = "正在连接通话…";
     tracks.value = [];
@@ -112,12 +115,13 @@ watch(
     });
     function permissions() {
       const grants = r.localParticipant.permissions;
+      callReady.value = r.state === ConnectionState.Connected && !!grants?.canSubscribe;
       const allows = (s: Track.Source) =>
         !!grants?.canPublish &&
         grants.canPublishSources.includes(Track.sourceToProto(s));
       mediaMic.value = allows(Track.Source.Microphone);
       mediaCamera.value = allows(Track.Source.Camera);
-      if (grants?.canSubscribe) {
+      if (callReady.value) {
         status.value = "";
         syncSubscriptions(r);
       }
@@ -139,8 +143,10 @@ watch(
       .on(RoomEvent.AudioPlaybackStatusChanged, () => {
         needsGesture.value = !r.canPlaybackAudio;
       })
-      .on(RoomEvent.Reconnecting, () => {
-        status.value = "通话重连中…";
+      .on(RoomEvent.ConnectionStateChanged, (state) => {
+        if (state !== ConnectionState.Connected) callReady.value = false;
+        if (state === ConnectionState.Reconnecting || state === ConnectionState.SignalReconnecting)
+          status.value = "通话重连中…";
       })
       .on(RoomEvent.Reconnected, () => {
         emit("ready");
@@ -249,7 +255,7 @@ function resumeAudio() {
 
 <template>
   <Teleport to="#room-call-tools">
-    <div class="call-controls">
+    <div v-if="callReady" class="call-controls">
       <CallToggle
         kind="mic"
         :active="mic"
