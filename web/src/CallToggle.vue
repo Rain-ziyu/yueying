@@ -40,9 +40,11 @@ const props = defineProps<{
   pending?: boolean;
   blocked?: string;
   unavailable?: boolean;
+  disabledReason?: string;
 }>();
 const control = computed(() => controls[props.kind]);
 const label = computed(() => {
+  if (props.disabledReason) return control.value.enable + "（" + props.disabledReason + "）";
   if (props.blocked) return props.blocked;
   if (props.pending) return "取消" + control.value.enable;
   return props.active ? control.value.disable : control.value.enable;
@@ -55,10 +57,10 @@ const label = computed(() => {
     class="call-toggle"
     :aria-label="label"
     :title="label"
-    :aria-pressed="active"
-    :disabled="!!blocked || unavailable"
+    :aria-pressed="!disabledReason && active"
+    :disabled="!!disabledReason || !!blocked || unavailable"
   >
-    <component :is="active ? control.on : control.off" aria-hidden="true" />
+    <component :is="active && !disabledReason ? control.on : control.off" aria-hidden="true" />
     <span v-if="blocked || pending" class="indicator" aria-hidden="true">
       <LockKeyhole v-if="blocked" />
       <LoaderCircle v-else class="spinner" />
@@ -93,6 +95,7 @@ const label = computed(() => {
 .call-toggle:enabled:hover::before {
   box-shadow: inset 0 0 0 1px var(--line);
 }
+.call-toggle:disabled { cursor: not-allowed; }
 .call-toggle > svg {
   position: relative;
   width: 17px;

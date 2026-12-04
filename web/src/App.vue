@@ -451,6 +451,7 @@ function connect() {
     if (socket !== ws) return;
     const m = JSON.parse(event.data);
     if (m.type === "mediaSession") {
+      voiceAvailable.value = false;
       mediaMode.value = true;
       mediaIdentity.value = m.identity;
       mediaTicket.value = m.ticket;
@@ -1280,13 +1281,7 @@ onUnmounted(() => {
               发送<Send />
             </button>
           </form>
-          <div v-show="connected" id="room-call-tools" class="watch-call-tools" aria-label="房间通话" role="group">
-            <template v-if="voiceAvailable">
-              <CallToggle kind="mic" :active="mic" :pending="pending"
-                :blocked="!can('chat') ? '已禁言' : undefined" @click="toggleMic" />
-              <CallToggle kind="speaker" :active="speaker" @click="toggleSpeaker" />
-            </template>
-          </div>
+          <div id="room-call-tools" class="watch-call-tools" aria-label="房间通话" role="group"></div>
         </div>
         <div v-show="connected" id="room-call-status" class="call-notices">
           <template v-if="voiceAvailable">
@@ -1295,13 +1290,22 @@ onUnmounted(() => {
           </template>
         </div>
         <RoomCall
-          v-if="mediaMode"
+          :room-connected="connected"
+          :voice-only="voiceAvailable"
           :identity="mediaIdentity"
-          :ticket="mediaTicket"
+          :ticket="connected && mediaMode ? mediaTicket : ''"
           :mic-allowed="can('chat')"
           :camera-allowed="can('camera')"
           @ready="mediaReady"
-        />
+        >
+          <template v-if="voiceAvailable" #audio>
+            <CallToggle kind="mic" :active="mic" :pending="pending"
+              :disabled-reason="!connected ? '等待房间连接' : undefined"
+              :blocked="connected && !can('chat') ? '已禁言' : undefined" @click="toggleMic" />
+            <CallToggle kind="speaker" :active="speaker"
+              :disabled-reason="!connected ? '等待房间连接' : undefined" @click="toggleSpeaker" />
+          </template>
+        </RoomCall>
         <p v-if="qualityNote" role="status">{{ qualityNote }}</p>
         <small v-if="status" class="notice" role="status">{{ status }}</small>
       </section>

@@ -17,6 +17,8 @@ import CallToggle from "./CallToggle.vue";
 import CallTrack from "./CallTrack.vue";
 
 const props = defineProps<{
+  roomConnected: boolean;
+  voiceOnly: boolean;
   identity: string;
   ticket: string;
   micAllowed: boolean;
@@ -25,6 +27,11 @@ const props = defineProps<{
 const emit = defineEmits<{ ready: [] }>();
 const room = shallowRef<Room>();
 const callReady = ref(false);
+const disabledReason = computed(() => {
+  if (!props.roomConnected) return "等待房间连接";
+  if (props.voiceOnly) return "当前房间仅支持语音";
+  if (!callReady.value) return "等待通话连接";
+});
 const reconnect = ref(0),
   failed = ref(false),
   status = ref("正在连接通话…");
@@ -91,7 +98,7 @@ watch(
   async ([ticket], _, cleanup) => {
     callReady.value = false;
     failed.value = false;
-    status.value = "正在连接通话…";
+    status.value = ticket ? "正在连接通话…" : "";
     tracks.value = [];
     needsGesture.value = mediaMic.value = mediaCamera.value = false;
     if (!ticket) return;
@@ -254,37 +261,43 @@ function resumeAudio() {
 </script>
 
 <template>
-  <Teleport to="#room-call-tools">
-    <div v-if="callReady" class="call-controls">
-      <CallToggle
-        kind="mic"
-        :active="mic"
-        :pending="micPending"
-        :blocked="!micAllowed ? '已禁言' : undefined"
-        :unavailable="!mediaMic"
-        @click="micWanted = !micWanted"
-      />
-      <CallToggle
-        kind="speaker"
-        :active="speaker"
-        @click="speaker = !speaker"
-      />
+  <Teleport defer to="#room-call-tools">
+    <div class="call-controls">
+      <slot name="audio">
+        <CallToggle
+          kind="mic"
+          :active="mic"
+          :pending="micPending"
+          :disabled-reason="disabledReason"
+          :blocked="!disabledReason && !micAllowed ? '已禁言' : undefined"
+          :unavailable="!mediaMic"
+          @click="micWanted = !micWanted"
+        />
+        <CallToggle
+          kind="speaker"
+          :active="speaker"
+          :disabled-reason="disabledReason"
+          @click="speaker = !speaker"
+        />
+      </slot>
       <CallToggle
         kind="camera"
         :active="camera"
         :pending="cameraPending"
-        :blocked="!cameraAllowed ? '摄像头未授权' : undefined"
+        :disabled-reason="disabledReason"
+        :blocked="!disabledReason && !cameraAllowed ? '摄像头未授权' : undefined"
         :unavailable="!mediaCamera"
         @click="cameraWanted = !cameraWanted"
       />
       <CallToggle
         kind="receiveVideo"
         :active="showCameras"
+        :disabled-reason="disabledReason"
         @click="showCameras = !showCameras"
       />
     </div>
   </Teleport>
-  <Teleport to="#room-call-status">
+  <Teleport defer to="#room-call-status">
     <button
       v-if="needsGesture && speaker"
       class="invite-link"
@@ -299,7 +312,7 @@ function resumeAudio() {
       重新连接通话
     </button>
   </Teleport>
-  <Teleport to="#room-camera-tracks">
+  <Teleport defer to="#room-camera-tracks">
     <div v-if="tracks.length" class="call-tracks">
       <CallTrack
         v-for="item in tracks"

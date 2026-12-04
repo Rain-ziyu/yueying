@@ -42,13 +42,6 @@ try {
     await page.routeWebSocket("**/api/v1/live", (socket) => {
       live.resolve(socket);
       socket.onClose(disconnected.resolve);
-      socket.send(
-        JSON.stringify({
-          type: "mediaSession",
-          identity: "viewer",
-          ticket: "",
-        }),
-      );
     });
     await page.addInitScript(
       ({ signedIn, profile, api }) => {
@@ -98,18 +91,26 @@ try {
     assert.equal(night[0], "dark");
     assert.notEqual(night[1], initial[1]);
     const visibleControls = page.locator("#room-call-tools .call-toggle:visible");
-    assert.equal(await visibleControls.count(), 0);
+    const enabledControls = page.locator("#room-call-tools .call-toggle:enabled");
+    assert.equal(await visibleControls.count(), 4);
+    assert.equal(await enabledControls.count(), 0);
+    const toolbarPositions = () => visibleControls.evaluateAll(buttons =>
+      buttons.map(button => button.getBoundingClientRect().x));
+    const initialPositions = await toolbarPositions();
     const socket = await live.promise;
     socket.send(JSON.stringify({
       type: "state", now: Date.now(),
       state: { version: 1, asset: "", playing: false, position: 0, rate: 1, at: Date.now() }
     }));
     await page.getByText("已连接", {exact: true}).waitFor();
-    await page.getByText("正在连接通话…", {exact: true}).waitFor();
-    assert.equal(await visibleControls.count(), 0);
+    await page.getByRole("button", {name: "开启麦克风（等待通话连接）"}).waitFor();
+    assert.equal(await visibleControls.count(), 4);
+    assert.equal(await enabledControls.count(), 0);
     socket.send(JSON.stringify({type: "voiceAvailable"}));
-    await visibleControls.first().waitFor();
-    assert.equal(await visibleControls.count(), 2);
+    await enabledControls.first().waitFor();
+    assert.equal(await visibleControls.count(), 4);
+    assert.equal(await enabledControls.count(), 2);
+    assert.deepEqual(await toolbarPositions(), initialPositions);
     for (const toggle of await visibleControls.all()) {
       const icon = await toggle.locator(":scope > svg").boundingBox();
       const target = await toggle.boundingBox();
