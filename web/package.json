@@ -14,6 +14,7 @@
     "test:account-panel": "node scripts/test-account-panel.mjs",
     "test:room-order": "node scripts/test-room-order.mjs",
     "test:room-header": "node scripts/test-room-header.mjs",
+    "test:room-player": "node scripts/test-room-player.mjs",
     "test:call": "node scripts/test-room-call.mjs"
   },
   "dependencies": {

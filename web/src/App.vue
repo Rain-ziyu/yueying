@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, onMounted, onUnmounted } from "vue";
+import { computed, ref, watch, onMounted, onBeforeUnmount } from "vue";
 import {
   Link as LinkIcon,
   Check,
@@ -9,7 +9,9 @@ import {
   LogOut,
   Maximize,
   MessageSquare,
+  Minimize,
   Pause,
+  PictureInPicture2,
   Play,
   RefreshCw,
   RotateCcw,
@@ -29,6 +31,7 @@ import { useAppearance } from "./appearance";
 import ThemeToggle from "./ThemeToggle.vue";
 import DialogPanel from "./DialogPanel.vue";
 import RoomManagement from "./RoomManagement.vue";
+import PlayerOptions from "./PlayerOptions.vue";
 import {
   roomInfo,
   remember,
@@ -43,6 +46,11 @@ type State = {
   playing: boolean;
   version: number;
   at: number;
+};
+type PictureInPictureVideo = HTMLVideoElement & {
+  webkitPresentationMode?: "inline" | "fullscreen" | "picture-in-picture";
+  webkitSupportsPresentationMode?: (mode: "picture-in-picture") => boolean;
+  webkitSetPresentationMode?: (mode: "inline" | "picture-in-picture") => void;
 };
 const { shell, dark, theme, appearance } = useAppearance();
 const panel=ref<"invite"|"members"|"sources"|null>(null);
@@ -71,7 +79,7 @@ let copyTimer = 0,
 const assets = ref<
     { id: string; name: string; lowStatus?: string; transcode: string; detail: string }[]
   >([]),
-  video = ref<HTMLVideoElement>(),
+  video = ref<PictureInPictureVideo>(),
   stage = ref<HTMLElement>(),
   msg = ref(""),
   text = ref(""),
@@ -250,7 +258,7 @@ const feedback = computed(() => {
     return canToggle.value ? "已暂停 · 继续播放" : toggleLabel.value;
   if (blocked.value) return "点按播放";
   if (waiting.value) return "缓冲中";
-  return showPlay.value || controlsVisible.value ? toggleLabel.value : "";
+  return showPlay.value ? toggleLabel.value : "";
 });
 function resetCommand() {
   clearTimeout(commandTimer);
@@ -289,14 +297,14 @@ function measureBuffer() {
   const v = video.value;
   if (!v) return;
   ahead.value = bufferAhead(v, v.currentTime);
-  const stops = ["var(--played-color,var(--amber)) 0 var(--played)"];
+  const stops = ["transparent 0%"];
   if (Number.isFinite(v.duration) && v.duration > 0) {
     for (let i = 0; i < v.buffered.length; i++) {
       const start = (100 * v.buffered.start(i)) / v.duration,
         end = (100 * v.buffered.end(i)) / v.duration;
       stops.push(
         "transparent " + start + "%",
-        "#a6b9ab " + start + "% " + end + "%",
+        "var(--player-buffered) " + start + "% " + end + "%",
         "transparent " + end + "%",
       );
     }
@@ -304,7 +312,7 @@ function measureBuffer() {
   bufferedTrack.value =
     "linear-gradient(to right," +
     stops.join(",") +
-    ",transparent 100%),#565b54";
+    ",transparent 100%)";
   if (
     pendingNames.value.length &&
     readyVersion !== state.value.version &&
@@ -586,6 +594,11 @@ function target() {
   );
 }
 type Quality = "default" | "low";
+const qualityOptions: { value: Quality; label: string }[] = [
+  { value: "default", label: "默认画质" },
+  { value: "low", label: "省流 · 360p" },
+];
+const rateOptions = [0.5, 1, 1.25, 1.5, 2].map(value => ({ value, label: value + "×" }));
 const quality = ref<Quality>("default");
 const qualityNote = ref("");
 let qualityTimer = 0, qualityRequest = 0;
@@ -647,6 +660,7 @@ async function source(id: string, mode: Quality = "default", force = false) {
     expiresAt = Date.now() + result.ttl * 1000;
     needsSeek = true;
     ahead.value = position.value = duration.value = 0;
+    bufferedTrack.value = "";
     blocked.value = false;
     playAttempt = undefined;
     video.value.src = result.url;
@@ -784,6 +798,9 @@ function control(p: Partial<State>) {
   );
 }
 const controlsVisible = ref(false);
+const showControls = computed(() =>
+  controlsVisible.value || (!!state.value.asset && (!state.value.playing || blocked.value)),
+);
 let controlsTimer = 0;
 function revealControls() {
   clearTimeout(controlsTimer);
@@ -794,10 +811,13 @@ function revealControls() {
       3000,
     );
 }
-watch(() => state.value.asset, revealControls);
+watch(() => state.value.asset, asset => {
+  revealControls();
+  if (!asset) closePictureInPicture();
+});
 function clickPicture(event: MouseEvent) {
   const firstTap =
-    !controlsVisible.value &&
+    !showControls.value &&
     ("pointerType" in event
       ? event.pointerType === "touch"
       : matchMedia("(pointer: coarse)").matches);
@@ -904,6 +924,7 @@ function chat() {
   }
 }
 function leave() {
+  closePictureInPicture();
   panel.value=null;
   listRequest++;
   text.value="";wide.value=false;
@@ -959,6 +980,77 @@ async function fullscreen() {
     await stage.value.requestFullscreen();
   else wide.value = !wide.value;
 }
+
+const fullscreenActive = ref(false);
+const fullscreenLabel = computed(() =>
+  wide.value ? "退出影院" : fullscreenActive.value ? "退出全屏" : "全屏",
+);
+function updateFullscreen() {
+  fullscreenActive.value = document.fullscreenElement === stage.value;
+  revealControls();
+}
+
+const pipSupported = ref(false);
+const pipReady = ref(false);
+const pipActive = ref(false);
+let pipPending = false;
+
+function standardPictureInPicture(v: HTMLVideoElement) {
+  return document.pictureInPictureEnabled && typeof v.requestPictureInPicture === "function";
+}
+
+function setPictureInPictureActive(active: boolean) {
+  if (active === pipActive.value) return;
+  pipActive.value = active;
+  for (const action of ["play", "pause"] as const) {
+    navigator.mediaSession?.setActionHandler(action, active ? () => {
+      if (pipActive.value && togglePauses.value === (action === "pause")) toggle();
+    } : null);
+  }
+}
+
+function updatePictureInPicture() {
+  const v = video.value;
+  const standard = !!v && standardPictureInPicture(v);
+  const webkit = typeof v?.webkitSetPresentationMode === "function";
+  pipSupported.value = standard || webkit;
+  pipReady.value = !!v && v.readyState >= 1 && v.videoWidth > 0 &&
+    (standard || (webkit && !!v.webkitSupportsPresentationMode?.("picture-in-picture")));
+  setPictureInPictureActive(!!v && !!state.value.asset && (
+    document.pictureInPictureElement === v || v.webkitPresentationMode === "picture-in-picture"
+  ));
+}
+watch(video, updatePictureInPicture);
+
+async function exitPictureInPicture(v: PictureInPictureVideo) {
+  if (document.pictureInPictureElement === v) await document.exitPictureInPicture();
+  else if (v.webkitPresentationMode === "picture-in-picture") v.webkitSetPresentationMode?.("inline");
+}
+
+function closePictureInPicture() {
+  if (video.value) void exitPictureInPicture(video.value).catch(() => {});
+  setPictureInPictureActive(false);
+}
+
+async function togglePictureInPicture() {
+  const v = video.value;
+  const currentMember = member.value;
+  if (!v || !currentMember || !state.value.asset || pipPending || (!pipActive.value && !pipReady.value)) return;
+  pipPending = true;
+  try {
+    if (pipActive.value) await exitPictureInPicture(v);
+    else if (standardPictureInPicture(v)) await v.requestPictureInPicture();
+    else v.webkitSetPresentationMode?.("picture-in-picture");
+    if (member.value !== currentMember || video.value !== v || !state.value.asset) {
+      await exitPictureInPicture(v);
+    }
+  } catch {
+    if (video.value === v && member.value === currentMember) fail("无法切换画中画，请稍后重试");
+  } finally {
+    pipPending = false;
+    updatePictureInPicture();
+  }
+}
 async function copyInvitation(link: boolean) {
   const current = member.value;
   if (!current) return;
@@ -991,6 +1083,7 @@ async function copyInvitation(link: boolean) {
   }
 }
 onMounted(() => {
+  document.addEventListener("fullscreenchange", updateFullscreen);
   const raw = sessionStorage.getItem("member");
   if (raw) {
     const m = JSON.parse(raw);
@@ -1012,7 +1105,8 @@ onMounted(() => {
       align().catch(fail);
   }, 500);
 });
-onUnmounted(() => {
+onBeforeUnmount(() => {
+  document.removeEventListener("fullscreenchange", updateFullscreen);
   clearTimeout(controlsTimer);
   clearInterval(tick);
   leave();
@@ -1117,8 +1211,14 @@ onUnmounted(() => {
               @waiting="onWaiting"
               @progress="measureBuffer"
               @canplay="align().catch(fail)"
+              @enterpictureinpicture="updatePictureInPicture"
+              @leavepictureinpicture="updatePictureInPicture"
+              @webkitpresentationmodechanged="updatePictureInPicture"
+              @emptied="updatePictureInPicture"
+              @resize="updatePictureInPicture"
               @loadedmetadata="
                 duration = video?.duration || 0;
+                updatePictureInPicture();
                 align().catch(fail);
               "
               @timeupdate="
@@ -1174,13 +1274,14 @@ onUnmounted(() => {
           <div
             v-if="state.asset || wide"
             class="controls"
-            :class="{ 'controls-visible': controlsVisible }"
+            :class="{ 'controls-visible': showControls }"
             @pointerdown="revealControls"
             @pointerup="revealControls"
             @input="revealControls"
             @change="revealControls"
           >
             <input
+              class="player-timeline"
               aria-label="播放进度"
               type="range"
               min="0"
@@ -1199,64 +1300,83 @@ onUnmounted(() => {
               "
             />
             <div class="transport">
-              <button
-                class="play"
-                :aria-label="togglePauses ? '暂停' : '播放'"
-                :disabled="!canToggle"
-                @click="toggle"
-              >
-                <Pause v-if="togglePauses" /><Play v-else />
-              </button>
-              <button
-                aria-label="−10秒"
-                title="后退 10 秒"
-                :disabled="!connected || !state.asset || !can('back')"
-                @click="control({ position: Math.max(0, target() - 10) })"
-              >
-                <RotateCcw /><span>10</span>
-              </button>
-              <button
-                aria-label="+10秒"
-                title="快进 10 秒"
-                :disabled="!connected || !state.asset || !can('forward')"
-                @click="
-                  control({ position: Math.min(duration, target() + 10) })
-                "
-              >
-                <RotateCw /><span>10</span>
-              </button>
-              <span class="time"
-                >{{ timeLabel(position) }} <i>/</i>
-                {{ timeLabel(duration) }}</span
-              >
-              <small v-if="state.asset" class="buffer-info"
-                >已缓冲 {{ Math.floor(ahead) }} 秒</small
-              >
-              <select v-if="state.asset" aria-label="本机画质" title="只调整本机画质" :value="quality" @change="setQuality(($event.target as HTMLSelectElement).value as Quality)">
-                <option value="default">默认画质</option>
-                <option value="low">省流 · 360p</option>
-              </select>
-              <select
-                aria-label="倍速"
-                :disabled="!connected || !can('rate')"
-                :value="state.rate"
-                @change="
-                  control({
-                    rate: Number(($event.target as HTMLSelectElement).value),
-                  })
-                "
-              >
-                <option v-for="n in [0.5, 1, 1.25, 1.5, 2]" :key="n" :value="n">
-                  {{ n }}×
-                </option>
-              </select>
-              <button
-                :aria-label="wide ? '退出影院' : '全屏'"
-                title="切换全屏"
-                @click="wide ? (wide = false) : fullscreen().catch(fail)"
-              >
-                <Maximize />
-              </button>
+              <div class="transport-playback">
+                <button
+                  type="button"
+                  class="player-button player-play"
+                  :aria-label="togglePauses ? '暂停' : '播放'"
+                  :title="toggleLabel"
+                  :disabled="!canToggle"
+                  @click="toggle"
+                >
+                  <Pause v-if="togglePauses" aria-hidden="true" /><Play v-else aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  class="player-button player-skip"
+                  aria-label="−10秒"
+                  title="后退 10 秒"
+                  :disabled="!connected || !state.asset || !can('back')"
+                  @click="control({ position: Math.max(0, target() - 10) })"
+                >
+                  <RotateCcw aria-hidden="true" /><span>10</span>
+                </button>
+                <button
+                  type="button"
+                  class="player-button player-skip"
+                  aria-label="+10秒"
+                  title="快进 10 秒"
+                  :disabled="!connected || !state.asset || !can('forward')"
+                  @click="control({ position: Math.min(duration, target() + 10) })"
+                >
+                  <RotateCw aria-hidden="true" /><span>10</span>
+                </button>
+                <span class="time">
+                  {{ timeLabel(position) }} <i>/</i> {{ timeLabel(duration) }}
+                </span>
+                <small v-if="state.asset" class="buffer-info">
+                  已缓冲 {{ Math.floor(ahead) }} 秒
+                </small>
+              </div>
+              <div class="transport-settings">
+                <PlayerOptions
+                  v-if="state.asset"
+                  label="本机画质"
+                  :compact-label="quality === 'low' ? '360p' : '画质'"
+                  :options="qualityOptions"
+                  :value="quality"
+                  @select="setQuality"
+                />
+                <PlayerOptions
+                  label="倍速"
+                  :disabled="!connected || !can('rate')"
+                  :options="rateOptions"
+                  :value="state.rate"
+                  @select="rate => control({ rate })"
+                />
+                <button
+                  v-if="state.asset && pipSupported"
+                  type="button"
+                  class="player-button"
+                  aria-label="画中画"
+                  :aria-pressed="pipActive"
+                  :title="pipActive ? '退出画中画' : '画中画'"
+                  :disabled="!pipReady && !pipActive"
+                  @click="togglePictureInPicture"
+                >
+                  <PictureInPicture2 aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  class="player-button"
+                  :aria-label="fullscreenLabel"
+                  :title="fullscreenLabel"
+                  @click="wide ? (wide = false) : fullscreen().catch(fail)"
+                >
+                  <Minimize v-if="wide || fullscreenActive" aria-hidden="true" />
+                  <Maximize v-else aria-hidden="true" />
+                </button>
+              </div>
             </div>
           </div>
         </div>
