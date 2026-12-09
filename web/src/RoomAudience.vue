@@ -2,6 +2,7 @@
 import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { ChevronDown, SlidersHorizontal } from "@lucide/vue";
 import RoomAvatar from "./RoomAvatar.vue";
+import MemberStatus from "./MemberStatus.vue";
 import DanmakuInput from "./DanmakuInput.vue";
 import type { Participant, RoomMessage } from "./rooms";
 
@@ -57,15 +58,17 @@ onUnmounted(() => document.removeEventListener("pointerdown", outside));
       </button>
       <div class="audience-preview">
         <div v-for="person in members.slice(0,4)" :key="person.id" class="mini-member">
-          <RoomAvatar :src="portraits[person.id]" :name="person.name" :online="connected && person.rtt != null" />
-          <span>{{ person.name }}</span>
+          <RoomAvatar :src="portraits[person.id]" :name="person.name" />
+          <span class="member-name" :title="person.name">{{ person.name }}</span>
+          <MemberStatus :rtt="connected ? person.rtt : null" :devices="connected ? person.devices : undefined" />
         </div>
         <small v-if="!members.length">{{ connected ? '等待成员上线' : '正在连接…' }}</small>
       </div>
       <div v-if="expanded" id="full-roster" class="full-roster">
         <div v-for="person in members" :key="person.id" class="roster-row">
-          <RoomAvatar :src="portraits[person.id]" :name="person.name" :online="connected && person.rtt != null" />
-          <span>{{ person.name }}<small>{{ person.role === 'owner' ? '房主 · ' : '' }}{{ person.rtt == null ? '延迟待测' : person.rtt + ' ms' }}</small>
+          <RoomAvatar :src="portraits[person.id]" :name="person.name" />
+          <span>{{ person.name }} <small v-if="person.role === 'owner'">房主</small>
+            <MemberStatus :rtt="connected ? person.rtt : null" :devices="connected ? person.devices : undefined" />
             <slot name="progress" :person="person" />
           </span>
           <button v-if="owner && person.role === 'member'" :aria-label="'设置权限：' + person.name" title="设置权限" @click="edit(person.id)"><SlidersHorizontal /></button>

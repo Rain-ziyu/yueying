@@ -179,12 +179,14 @@ func (a *app) permission(w http.ResponseWriter, r *http.Request, u identity) err
 		for client := range lr.clients {
 			if client.member.ID == p.ID {
 				client.member.Permissions = perms
+				client.setDevices(client.member.Devices)
 				if client.media != nil && (p.Action == "chat" || p.Action == "camera") {
 					client.media.syncAccess(client.member.access)
 				}
 				client.send(map[string]any{"type": "access", "self": client.member.access})
 			}
 		}
+		lr.presence()
 	}
 	return respond(w, perms)
 }

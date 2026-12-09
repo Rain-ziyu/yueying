@@ -40,9 +40,9 @@
 .roster-trigger span { color: var(--sub); font-size: 12px; }
 .roster-trigger svg { width: 16px; margin-left: auto; }
 .roster-trigger[aria-expanded=true] svg { transform: rotate(180deg); }
-.audience-preview { display: flex; gap: 8px; margin: 14px 0 0; }
-.mini-member { flex: 0 1 25%; min-width: 0; display: grid; justify-items: center; gap: 5px; }
-.mini-member > span:last-child { font-size: 12px; max-width: 100%; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.audience-preview { display: flex; flex-wrap: wrap; gap: 12px 4px; margin: 14px 0 0; }
+.mini-member { flex: 0 1 calc(25% - 3px); min-width: 60px; display: grid; justify-items: center; align-content: start; gap: 5px; }
+.mini-member .member-name { font-size: 12px; max-width: 100%; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .full-roster {
   position: absolute; inset: 44px 6px auto; max-height: min(44vh, 360px); overflow-y: auto;
   background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 5px 8px;
@@ -51,6 +51,7 @@
 .roster-row { display: flex; align-items: center; gap: 9px; padding: 7px 2px; }
 .roster-row > span:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
 .roster-row small { display: block; }
+.roster-row .member-status { display: flex; margin-block: 3px; }
 .roster-row button { margin-inline-start: auto; color: var(--accent); padding: 8px; }
 .conversation { display: flex; flex: 1; flex-direction: column; gap: 12px; min-height: 0; padding: 14px 16px; }
 .conversation h2 { font: 650 15px var(--sans); }
@@ -184,3 +185,49 @@ body:has(.player.wide) { overflow: hidden; }
     padding: 10px max(16px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   }
 }
+.cinema-room {
+  --room-sea: #196964;
+  --room-signal: #177149;
+  --room-coral: #aa4c36;
+  --room-gold: #8e6023;
+  --room-blue: #346b92;
+  --room-mint: #e7f3ed;
+  --room-sand: #fcf0df;
+}
+.cinema-room.dark {
+  --room-sea: #8bd9c7;
+  --room-signal: #79d9a7;
+  --room-coral: #ffa98a;
+  --room-gold: #efc078;
+  --room-blue: #91c9ed;
+  --room-mint: #233932;
+  --room-sand: #3c312b;
+}
+.cinema-room:not(.letter) .room {
+  --paper: #f5f4ef; --line: #d8dfdb; --ink: #203238;
+  --accent: var(--room-sea); --soft: var(--room-mint);
+}
+.cinema-room.dark:not(.letter) .room { --paper: #161e23; --line: #3c4a4c; --ink: #e7eeed; --surface: #202b30; --card: var(--surface); }
+.cinema-room { background-image: linear-gradient(155deg, color-mix(in srgb, var(--room-mint) 52%, transparent), transparent 46%, color-mix(in srgb, var(--room-sand) 52%, transparent)); }
+.cinema-room .mast .brand-mark { color: var(--room-gold); }
+.cinema-room .player { --amber: #f3ba84; }
+.screen-heading {
+  background: linear-gradient(110deg, #203e48, #23334b);
+  color: #f7f8f5; border-radius: var(--radius) var(--radius) 0 0;
+}
+.screen-heading .host-identity small { color: #efd3a3; }
+.screen-heading .host-status { color: #bddad5; border-color: #ffffff36; }
+.screen-heading .room-avatar { box-shadow: 0 0 0 2px #ffffff26; }
+.room-audience .audience-roster {
+  background: linear-gradient(115deg, var(--room-mint), color-mix(in srgb, var(--room-mint) 48%, var(--card)));
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+.roster-trigger { color: var(--room-sea); }
+.source-shelf .shelf-title > svg, .source-shelf .shelf-title small { color: var(--room-gold); }
+.cinema-room .source-strip .asset.selected { background: var(--room-sand); border-color: color-mix(in srgb, var(--room-gold) 56%, var(--line)); }
+.cinema-room .source-strip .asset-icon { color: var(--room-gold); background: var(--room-sand); }
+.cinema-room .source-strip .selected .asset-icon { background: var(--card); }
+.recommend-shelf .shelf-title > svg { color: var(--room-blue); }
+.conversation .message-log b { color: var(--room-blue); }
+.conversation .danmaku-input:focus-within { outline-color: var(--room-sea); }
+.cinema-room .source-upload .pick { color: var(--room-coral); background: color-mix(in srgb, var(--room-coral) 9%, var(--card)); border-color: var(--room-coral); }

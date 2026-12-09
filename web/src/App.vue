@@ -45,6 +45,7 @@ import {
   type RoomInfo,
   type RoomMessage,
   type Participant,
+  type CallDevices,
   type Ability,
 } from "./rooms";
 type State = {
@@ -71,6 +72,7 @@ const can = (ability: Ability) =>
   (info.value.self.role !== "member" || !!info.value.self.permissions[ability]);
 const voiceAvailable = ref(false);
 const mediaMode = ref(false), mediaTicket = ref(""), mediaIdentity = ref("");
+const rtcDevices = ref<CallDevices | null>(null);
 function mediaReady() {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "mediaReady" }));
 }
@@ -176,6 +178,12 @@ let socket: WebSocket | undefined,
   seq = 0,
   request = 0;
 const members = ref<Participant[]>([]);
+const localDevices = computed(() => voiceAvailable.value
+  ? { mic: mic.value, camera: false, speaker: speaker.value && !needsGesture.value }
+  : rtcDevices.value);
+watch([connected, localDevices], ([online, devices]) => {
+  if (online && socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "devices", devices }));
+});
 const host = computed(() => members.value.find(person => person.role === "owner"));
 const hostName = computed(() => host.value?.name || info.value?.ownerName ||
   (info.value?.self.role === "owner" ? member.value?.name : "") || "房主");
@@ -587,6 +595,7 @@ function connect() {
     clearTimeout(watchdog);
     if (socket !== ws) return;
     voiceAvailable.value = false;
+    rtcDevices.value = null;
     mediaTicket.value = "";
     disconnectVoice();
     connected.value = false;
@@ -963,6 +972,7 @@ function chat() {
   }
 }
 function leave() {
+  rtcDevices.value = null;
   settingsOpen.value = false;
   clearTimeout(syncTimer);
   syncNotice.value = "";
@@ -1492,6 +1502,7 @@ onBeforeUnmount(() => {
           :mic-allowed="can('chat')"
           :camera-allowed="can('camera')"
           @ready="mediaReady"
+          @devices="rtcDevices = $event"
         >
           <template v-if="voiceAvailable" #audio>
             <CallToggle kind="mic" :active="mic" :pending="pending"

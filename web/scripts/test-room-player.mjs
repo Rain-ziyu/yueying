@@ -112,7 +112,16 @@ try {
   assert.equal(await player.locator(".bullet").count(), 0, "restoring history never replays bullets");
   await page.getByRole("heading", { name: "播放器验证" }).waitFor();
   assert.equal(await page.locator(".host-identity strong").textContent(), "望舒");
-  assert.equal(await sidebar.locator(".audience-preview").getByRole("img", { name: "网络已连接" }).count(), 2);
+  const memberCard = sidebar.locator(".mini-member").filter({ hasText: "小满" });
+  await memberCard.getByRole("img", { name: "到房间服务器的延迟 32 毫秒" }).waitFor();
+  await memberCard.getByRole("img", { name: "麦克风状态待确认" }).waitFor();
+  presence([roster[0], { ...guest, rtt: 420, devices: { mic: true, camera: false, speaker: true } }]);
+  await memberCard.getByRole("img", { name: "麦克风已开启" }).waitFor();
+  assert.equal(await memberCard.locator(".signal-bars .lit").count(), 1);
+  presence([roster[0], { ...guest, rtt: null }]);
+  await memberCard.getByRole("img", { name: "网络延迟待测" }).waitFor();
+  assert.equal(await memberCard.locator(".signal-bars .lit").count(), 0);
+  presence(roster);
   await sidebar.getByRole("button", { name: /在线成员/ }).hover();
   await sidebar.getByRole("button", { name: "设置权限：小满" }).click();
   await page.waitForFunction(() => document.querySelector("select[aria-label='选择成员']")?.value === "guest");

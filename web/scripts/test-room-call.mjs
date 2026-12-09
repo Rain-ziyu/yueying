@@ -64,6 +64,8 @@ async function join(member) {
   return page;
 }
 const button = (page, name) => page.getByRole("button", { name, exact: true });
+const memberDevice = (page, member, label) => page.locator(".mini-member").filter({ hasText: member })
+  .getByRole("img", { name: label, exact: true }).waitFor();
 async function checkIcon(page, label, icon, pressed) {
   const toggle = button(page, label);
   await toggle.locator("svg.lucide-" + icon).waitFor();
@@ -107,6 +109,8 @@ try {
     [owner, guest, listener].map(join),
   );
   await hearing(sender, 1);
+  await memberDevice(audience, "RTC 房主", "麦克风已开启");
+  await memberDevice(audience, "RTC 发言人", "麦克风已关闭");
   await checkIcon(host, "关闭麦克风", "mic", true);
   await checkIcon(sender, "已禁言", "mic-off", false);
   assert.ok(await button(sender, "已禁言").isDisabled());
@@ -135,6 +139,7 @@ try {
   assert.equal(await sender.evaluate(() => window.testDevices.length), 0);
   await grant("chat", true);
   await hearing(host, 1);
+  await memberDevice(host, "RTC 发言人", "麦克风已开启");
   await hearing(audience, 2);
   await grant("camera", true);
   assert.equal(
@@ -145,6 +150,7 @@ try {
   );
   await button(sender, "开启摄像头").click();
   await watching(host);
+  await memberDevice(host, "RTC 发言人", "摄像头已开启");
   await checkIcon(sender, "关闭摄像头", "video", true);
   await watching(audience);
   if (forceRelay) {
@@ -184,11 +190,13 @@ try {
   await button(host, "接收成员画面").click();
   await watching(host);
   await button(audience, "关闭语音扬声器").click();
+  await memberDevice(host, "RTC 听众", "语音扬声器已关闭");
   await audience.waitForFunction(
     () => !document.querySelector(".call-tracks audio"),
   );
   await checkIcon(audience, "开启语音扬声器", "volume-x", false);
   await button(audience, "开启语音扬声器").click();
+  await memberDevice(host, "RTC 听众", "语音扬声器已开启");
   await hearing(audience, 2);
   await button(host, "关闭麦克风").click();
   await released(host, "audio");
@@ -227,9 +235,11 @@ try {
   );
   await grant("camera", false);
   await released(sender, "video");
+  await memberDevice(host, "RTC 发言人", "摄像头已关闭");
   await host.waitForFunction(() => !document.querySelector(".camera-tile"));
   await grant("chat", false);
   await released(sender, "audio");
+  await memberDevice(host, "RTC 发言人", "麦克风已关闭");
   await button(host, "离开房间").click();
   await released(host, "audio");
   console.log(

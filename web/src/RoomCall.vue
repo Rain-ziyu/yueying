@@ -13,6 +13,7 @@ import {
   type RemoteTrackPublication,
 } from "livekit-client";
 import { endpoint } from "./api";
+import type { CallDevices } from "./rooms";
 import CallToggle from "./CallToggle.vue";
 import CallTrack from "./CallTrack.vue";
 
@@ -24,7 +25,7 @@ const props = defineProps<{
   micAllowed: boolean;
   cameraAllowed: boolean;
 }>();
-const emit = defineEmits<{ ready: [] }>();
+const emit = defineEmits<{ ready: []; devices: [state: CallDevices | null] }>();
 const room = shallowRef<Room>();
 const callReady = ref(false);
 const disabledReason = computed(() => {
@@ -48,12 +49,23 @@ const mediaMic = ref(false),
   needsGesture = ref(false);
 const micError = ref(""),
   cameraError = ref("");
+watch([callReady, mic, camera, speaker, needsGesture], () => {
+  emit("devices", callReady.value ? {
+    mic: mic.value, camera: camera.value, speaker: speaker.value && !needsGesture.value,
+  } : null);
+});
 const tracks = shallowRef<
   { id: string; track: Track; label: string; local: boolean }[]
 >([]);
 
 function refreshTracks(r: Room) {
   if (room.value !== r) return;
+  const published = (source: Track.Source) => {
+    const pub = r.localParticipant.getTrackPublication(source);
+    return !!pub && !pub.isMuted && pub.track?.mediaStreamTrack.readyState === "live";
+  };
+  mic.value = published(Track.Source.Microphone);
+  camera.value = published(Track.Source.Camera);
   const list: typeof tracks.value = [];
   for (const p of [r.localParticipant, ...r.remoteParticipants.values()]) {
     const local = p === r.localParticipant;

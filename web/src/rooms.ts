@@ -18,7 +18,9 @@ export type Access = {
   role: "owner" | "legacy" | "member";
   permissions: Partial<Record<Ability, boolean>>;
 };
+export type CallDevices = { mic: boolean; camera: boolean; speaker: boolean };
 export type Participant = Access & {
+  devices?: CallDevices;
   name: string;
   rtt: number | null;
   playback?: {

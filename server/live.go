@@ -32,8 +32,15 @@ type playbackSample struct {
 	Position float64 `json:"position"`
 	Phase    string  `json:"phase"`
 }
+type deviceState struct {
+	Mic     bool `json:"mic"`
+	Camera  bool `json:"camera"`
+	Speaker bool `json:"speaker"`
+}
+
 type participant struct {
 	access
+	Devices  *deviceState    `json:"devices,omitempty"`
 	Playback *playbackSample `json:"playback"`
 	Name     string          `json:"name"`
 	RTT      *int            `json:"rtt"`
@@ -87,12 +94,20 @@ type liveRoom struct {
 
 func (lr *liveRoom) roster() []participant {
 	members := map[string]participant{}
+	// A member may be watching on one device and publishing from another.
+	devices := map[string]deviceState{}
+	cutoff := time.Now().Add(-20 * time.Second)
 	for p := range lr.clients {
 		m := p.member
+		fresh := !m.asOf.Before(cutoff)
+		if d := m.Devices; d != nil && fresh {
+			active := devices[m.ID]
+			devices[m.ID] = deviceState{Mic: active.Mic || d.Mic, Camera: active.Camera || d.Camera, Speaker: active.Speaker || d.Speaker}
+		}
 		if prior, ok := members[m.ID]; ok && !prior.asOf.Before(m.asOf) {
 			continue
 		}
-		if time.Since(m.asOf) > 20*time.Second {
+		if !fresh {
 			m.RTT = nil
 			m.Playback = nil
 		}
@@ -100,10 +115,29 @@ func (lr *liveRoom) roster() []participant {
 	}
 	list := make([]participant, 0, len(members))
 	for _, m := range members {
+		m.Devices = nil
+		if d, ok := devices[m.ID]; ok {
+			m.Devices = &d
+		}
 		list = append(list, m)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 	return list
+}
+func (p *peer) setDevices(d *deviceState) bool {
+	if d != nil {
+		snapshot := *d
+		snapshot.Mic = d.Mic && (p.voice || p.media != nil) && p.member.allows("chat")
+		snapshot.Camera = d.Camera && p.media != nil && p.member.allows("camera")
+		if p.member.Devices != nil && *p.member.Devices == snapshot {
+			return false
+		}
+		p.member.Devices = &snapshot
+		return true
+	}
+	changed := p.member.Devices != nil
+	p.member.Devices = nil
+	return changed
 }
 func (lr *liveRoom) presence() {
 	message := map[string]any{"type": "presence", "members": lr.roster()}
@@ -230,11 +264,12 @@ func (a *app) live(w http.ResponseWriter, r *http.Request) {
 	}
 	lastCheck := time.Now()
 	var lastProbe int64
-	var lastSample, nextVoice time.Time
+	var lastSample, lastDeviceNotice, nextVoice time.Time
 	for {
 		var m struct {
 			Type, Text, Action string
 			Playback           *playbackSample
+			Devices            *deviceState
 			Replay             bool
 			State              state
 			Probe              int64
@@ -258,6 +293,12 @@ func (a *app) live(w http.ResponseWriter, r *http.Request) {
 		}
 		lr.Lock()
 		switch m.Type {
+		case "devices":
+			// Rapid toggles update the stored snapshot even between broadcasts.
+			if (p.media != nil || p.voice) && p.setDevices(m.Devices) && time.Since(lastDeviceNotice) >= 150*time.Millisecond {
+				lastDeviceNotice = time.Now()
+				lr.presence()
+			}
 		case "mediaReady":
 			if p.media != nil {
 				p.media.ready = true
