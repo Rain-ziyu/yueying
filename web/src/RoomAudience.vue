@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { ChevronDown, SlidersHorizontal } from "@lucide/vue";
 import MemberPortrait from "./MemberPortrait.vue";
 import DanmakuInput from "./DanmakuInput.vue";
@@ -15,7 +15,9 @@ const props = defineProps<{
 }>();
 const draft = defineModel<string>({ required: true });
 const emit = defineEmits<{ permissions: [id: string]; send: [] }>();
-const expanded = ref(false);
+const disclosure = ref<"closed" | "hover" | "pinned">("closed");
+const expanded = computed(() => props.members.length > 1 && disclosure.value !== "closed");
+const visibleMembers = computed(() => expanded.value ? props.members : props.members.slice(0, 4));
 const roster = ref<HTMLElement>();
 const trigger = ref<HTMLButtonElement>();
 const log = ref<HTMLElement>();
@@ -30,49 +32,46 @@ watch(() => props.messages.at(-1)?.id, async () => {
   if (log.value) log.value.scrollTop = log.value.scrollHeight;
 });
 function edit(id: string) {
-  expanded.value = false;
+  disclosure.value = "closed";
   emit("permissions", id);
 }
 function outside(e: PointerEvent) {
-  if (!roster.value?.contains(e.target as Node)) expanded.value = false;
+  if (!roster.value?.contains(e.target as Node)) disclosure.value = "closed";
 }
 function leaveRoster(e: PointerEvent) {
-  if (e.pointerType === "mouse" && !roster.value?.querySelector(":focus-visible")) expanded.value = false;
+  if (e.pointerType === "mouse" && disclosure.value === "hover" && !roster.value?.querySelector(":focus-visible")) disclosure.value = "closed";
 }
-function toggleRoster(e: MouseEvent) {
-  expanded.value = e.detail && matchMedia("(hover:hover)").matches ? true : !expanded.value;
+function toggleRoster() {
+  disclosure.value = expanded.value ? "closed" : "pinned";
 }
 onMounted(() => document.addEventListener("pointerdown", outside));
 onUnmounted(() => document.removeEventListener("pointerdown", outside));
 </script>
 <template>
   <aside class="room-audience" aria-label="房间互动">
-    <div ref="roster" class="audience-roster" @pointerenter="$event.pointerType === 'mouse' && (expanded = true)"
+    <div ref="roster" class="audience-roster" @pointerenter="$event.pointerType === 'mouse' && members.length > 1 && !expanded && (disclosure = 'hover')"
       @pointerleave="leaveRoster"
-      @focusout="!($event.currentTarget as HTMLElement).contains($event.relatedTarget as Node) && (expanded = false)"
-      @keydown.esc.stop="expanded = false; trigger?.focus()">
-      <button ref="trigger" class="roster-trigger" :aria-expanded="expanded" aria-controls="full-roster"
+      @focusout="!($event.currentTarget as HTMLElement).contains($event.relatedTarget as Node) && (disclosure = 'closed')"
+      @keydown.esc.stop="disclosure = 'closed'; trigger?.focus()">
+      <button v-if="members.length > 1" ref="trigger" class="roster-trigger" :aria-expanded="expanded" aria-controls="full-roster"
         @click="toggleRoster">
         在线成员 <span>{{ members.length }}</span><ChevronDown aria-hidden="true" />
       </button>
-      <div class="audience-preview">
-        <div v-for="person in members.slice(0,4)" :key="person.id" class="mini-member">
+      <h2 v-else class="roster-heading">在线成员 <span>{{ members.length }}</span></h2>
+      <div id="full-roster" class="audience-preview" :class="{ 'roster-list': expanded || members.length === 1 }">
+        <div v-for="person in visibleMembers" :key="person.id" class="mini-member">
           <MemberPortrait :src="portraits[person.id]" :name="person.name"
             :rtt="connected ? person.rtt : null" :devices="connected ? person.devices : undefined" />
-          <span class="member-name" :title="person.name">{{ person.name }}</span>
+          <div class="member-copy">
+            <span class="member-name" :title="person.name">{{ person.name }}</span>
+            <div v-if="expanded || members.length === 1" class="member-detail">
+              <small>{{ person.role === 'owner' ? '房主' : '成员' }}</small>
+              <slot name="progress" :person="person" />
+            </div>
+          </div>
+          <button v-if="(expanded || members.length === 1) && owner && person.role === 'member'" class="member-permissions" :aria-label="'设置权限：' + person.name" title="设置权限" @click="edit(person.id)"><SlidersHorizontal /></button>
         </div>
         <small v-if="!members.length">{{ connected ? '等待成员上线' : '正在连接…' }}</small>
-      </div>
-      <div v-if="expanded" id="full-roster" class="full-roster">
-        <div v-for="person in members" :key="person.id" class="roster-row">
-          <MemberPortrait :src="portraits[person.id]" :name="person.name"
-            :rtt="connected ? person.rtt : null" :devices="connected ? person.devices : undefined" />
-          <span>{{ person.name }} <small v-if="person.role === 'owner'">房主</small>
-            <slot name="progress" :person="person" />
-          </span>
-          <button v-if="owner && person.role === 'member'" :aria-label="'设置权限：' + person.name" title="设置权限" @click="edit(person.id)"><SlidersHorizontal /></button>
-        </div>
-        <small v-if="!members.length">暂无在线成员</small>
       </div>
     </div>
     <section class="conversation">

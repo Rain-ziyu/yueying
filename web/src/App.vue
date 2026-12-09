@@ -1245,15 +1245,17 @@ onBeforeUnmount(() => {
     />
     <div class="layout">
       <section class="screen-column" aria-label="放映区">
-        <div id="room-camera-tracks"></div>
         <header class="screen-heading">
           <div class="host-identity">
             <RoomAvatar :name="hostName" :src="host ? portraits[host.id] : undefined" />
-            <div><small>房主</small><strong>{{ hostName }}</strong></div>
+            <div class="host-copy">
+              <div class="host-byline"><small>房主</small><strong :title="hostName">{{ hostName }}</strong></div>
+              <span class="host-status">{{ hostStatus }}</span>
+            </div>
           </div>
-          <span class="host-status">{{ hostStatus }}</span>
           <h1>{{ info?.title || "观影房间" }}</h1>
         </header>
+        <div id="room-camera-tracks"></div>
         <div
           ref="stage"
           class="player"

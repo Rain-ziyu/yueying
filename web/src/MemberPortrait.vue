@@ -40,21 +40,17 @@ function describe(label: string, enabled?: boolean) {
   flex: none;
   width: var(--avatar-size, 64px);
   aspect-ratio: 1;
-  --badge-ring: color-mix(in srgb, var(--room-sea) 22%, var(--card));
 }
 .room-avatar {
   display: grid; width: 100%; height: 100%;
-  border: 2px solid var(--card);
-  box-shadow: 0 0 0 1px var(--badge-ring);
   font-size: calc(var(--avatar-size, 64px) * .34);
 }
 .latency, .device-icons > span {
   position: absolute; display: inline-flex; align-items: center; justify-content: center;
-  background: var(--card); border: 1px solid var(--badge-ring);
 }
 .latency {
   top: 0; left: 50%; transform: translate(-50%, -100%);
-  gap: 3px; padding: 2px 5px; border-radius: 20px;
+  gap: 4px; padding-bottom: 3px;
   font: 600 10px/1.2 var(--sans); font-variant-numeric: tabular-nums;
   white-space: nowrap; color: var(--muted);
 }
@@ -64,14 +60,15 @@ function describe(label: string, enabled?: boolean) {
 .signal-bars i.lit { opacity: 1; }
 .device-icons > span {
   width: var(--badge-size, 19px); aspect-ratio: 1; border-radius: 50%;
-  transform: translate(-50%, -50%); color: var(--muted);
+  transform: translate(-50%, -50%); color: var(--muted); background: var(--card);
+  box-shadow: 0 0 0 1px var(--card);
 }
 .device-icons .mic { left: 88%; top: 17%; }
 .device-icons .camera { left: 100%; top: 50%; }
 .device-icons .speaker { left: 88%; top: 83%; }
 .device-icons svg { width: 68%; height: 68%; stroke-width: 2; }
-.device-icons .active { color: var(--room-sea); background: color-mix(in srgb, var(--room-sea) 10%, var(--card)); }
-.device-icons .unknown { border-style: dashed; }
+.device-icons .active { color: var(--room-sea); background: var(--room-mint); }
+.device-icons .unknown { color: color-mix(in srgb, var(--muted) 65%, var(--card)); }
 @media (prefers-reduced-motion: no-preference) {
   .device-icons > span, .signal-bars i { transition: color .16s, opacity .16s; }
 }

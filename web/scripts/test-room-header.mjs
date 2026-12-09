@@ -123,6 +123,12 @@ try {
     const leave = header.getByRole("button", { name: "离开房间" });
     for (const width of [320, 360, 390, 430, 680, 768, 1280]) {
       await page.setViewportSize({ width, height: 800 });
+      const [roomTitle, hostInfo, player] = await Promise.all(
+        [".screen-heading h1", ".host-identity", ".player"].map(selector => page.locator(selector).boundingBox()),
+      );
+      assert.ok(roomTitle.y + roomTitle.height <= player.y &&
+        (roomTitle.x >= hostInfo.x + hostInfo.width || roomTitle.y + roomTitle.height <= hostInfo.y),
+        `long room title overlaps host or picture at ${width}px`);
       for (const scale of [1, 1.5, 2]) {
         await page.evaluate(
           (scale) =>
