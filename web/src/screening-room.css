@@ -40,18 +40,34 @@
 .roster-trigger span { color: var(--sub); font-size: 12px; }
 .roster-trigger svg { width: 16px; margin-left: auto; }
 .roster-trigger[aria-expanded=true] svg { transform: rotate(180deg); }
-.audience-preview { display: flex; flex-wrap: wrap; gap: 12px 4px; margin: 14px 0 0; }
-.mini-member { flex: 0 1 calc(25% - 3px); min-width: 60px; display: grid; justify-items: center; align-content: start; gap: 5px; }
-.mini-member .member-name { font-size: 12px; max-width: 100%; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.audience-preview {
+  container-type: inline-size;
+  display: flex; flex-wrap: wrap; align-items: start; gap: 13px 4px;
+  margin-top: 12px; max-width: 380px;
+}
+.mini-member {
+  --avatar-size: clamp(54px, calc(25cqi - 17px), 72px);
+  --badge-size: clamp(17px, 6cqi, 21px);
+  flex: 0 0 calc(25% - 3px); min-width: 0; padding: 19px 5px 0 0;
+  display: grid; grid-template-columns: minmax(0,1fr); justify-items: center; gap: 7px;
+}
+.mini-member .member-name { font-size: 12px; font-weight: 600; max-width: 100%; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.audience-preview:not(:has(.mini-member:nth-child(4))) > .mini-member {
+  flex-basis: min(92px, calc(33.333% - 3px));
+  --avatar-size: clamp(58px, calc(33.333cqi - 18px), 72px);
+}
+@container (max-width: 275px) {
+  .mini-member { flex-basis: calc(33.333% - 3px); --avatar-size: 58px; }
+  .audience-preview:has(.mini-member:nth-child(4)) > .mini-member { flex-basis: calc(50% - 2px); }
+}
 .full-roster {
   position: absolute; inset: 44px 6px auto; max-height: min(44vh, 360px); overflow-y: auto;
   background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 5px 8px;
   box-shadow: 0 12px 30px #14142626;
 }
-.roster-row { display: flex; align-items: center; gap: 9px; padding: 7px 2px; }
+.roster-row { --avatar-size: 58px; --badge-size: 18px; display: flex; align-items: center; gap: 18px; padding: 18px 6px 8px; }
 .roster-row > span:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
 .roster-row small { display: block; }
-.roster-row .member-status { display: flex; margin-block: 3px; }
 .roster-row button { margin-inline-start: auto; color: var(--accent); padding: 8px; }
 .conversation { display: flex; flex: 1; flex-direction: column; gap: 12px; min-height: 0; padding: 14px 16px; }
 .conversation h2 { font: 650 15px var(--sans); }
@@ -160,7 +176,6 @@ body:has(.player.wide) { overflow: hidden; }
 
   .conversation .message-log { flex: none; height: 170px; }
   .audience-preview { justify-content: start; }
-  .mini-member { flex-basis: 56px; }
   .screen-actions .watch-call-tools .call-toggle { min-width: 44px; min-height: 44px; }
 }
 @media (max-width: 540px) {

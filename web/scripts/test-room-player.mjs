@@ -140,8 +140,21 @@ try {
   await page.waitForFunction(() => document.querySelector(".stage video").muted);
   await page.keyboard.press("Escape");
 
+  presence([...roster, { ...guest, id: "third", name: "南星" }, { ...guest, id: "fourth", name: "五月" }]);
+  const previews = sidebar.locator(".mini-member");
+  await previews.nth(3).waitFor();
   for (const width of [320, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 800 });
+    const portraits = await previews.evaluateAll(items => items.map(item => {
+      const rect = selector => item.querySelector(selector).getBoundingClientRect().toJSON();
+      return { avatar: rect(".room-avatar"), latency: rect(".latency"), devices: [...item.querySelectorAll(".device-icons > span")].map(el => el.getBoundingClientRect().toJSON()) };
+    }));
+    for (const { avatar, latency, devices } of portraits) {
+      assert.ok(avatar.width >= 50 && latency.bottom <= avatar.top + 1);
+      assert.ok(devices.every(b => b.left < avatar.right && b.right >= avatar.right - 1));
+      assert.ok(devices[0].bottom <= devices[1].top && devices[1].bottom <= devices[2].top);
+    }
+    assert.ok(width !== 320 || portraits[2].latency.top > portraits[0].avatar.bottom, "four portraits wrap on a narrow phone");
     const [first, second] = await page.locator(".source-strip .asset").evaluateAll(items => items.map(el => el.getBoundingClientRect().toJSON()));
     if (width <= 960) {
       assert.ok(second.y >= first.bottom && second.left === first.left && second.width === first.width);
