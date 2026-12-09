@@ -323,7 +323,7 @@ p {
   --player-hover: #ffffff24;
   --player-track: #ffffff40;
   --player-buffered: #ffffff4d;
-  --player-menu: #181624ed;
+  --player-menu: rgb(25 31 39 / 62%);
   --player-panel-line: #ffffff24;
   --player-control-size: 36px;
   --player-controls-inset: clamp(8px, 2.2cqw, 18px);
@@ -500,8 +500,7 @@ video {
 }
 .player-button svg { filter: drop-shadow(0 1px 2px #0006); }
 .player-button:enabled:hover { background: var(--player-hover); }
-.player-button[aria-pressed="true"],
-.player-options.is-open .player-options-trigger {
+.player-button[aria-pressed="true"] {
   background: var(--player-hover);
   color: var(--amber);
 }
@@ -529,6 +528,8 @@ video {
   white-space: nowrap;
 }
 .player-options-trigger svg { width: 12px; height: 12px; }
+.player-options.is-open .player-options-trigger { background: var(--player-hover); }
+.player-options-trigger:focus-visible { outline-color: var(--player-text); }
 .player-options-compact-label { display: none; }
 .player-options-menu {
   position: absolute;
@@ -545,7 +546,7 @@ video {
   border: 1px solid var(--player-panel-line);
   border-radius: 8px;
   box-shadow: 0 6px 18px #0004;
-  backdrop-filter: blur(12px);
+  backdrop-filter: blur(8px);
 }
 .player-options-menu button {
   display: flex;
@@ -559,11 +560,15 @@ video {
   font-size: 13px;
   white-space: nowrap;
 }
-.player-options-menu button[aria-checked="true"] { color: var(--amber); }
-.player-options-menu button:hover,
-.player-options-menu button:focus-visible { background: var(--player-hover); }
+.player-options-menu button[aria-checked="true"] {
+  background: var(--player-hover);
+  font-weight: 650;
+}
+.player-options-menu button:hover:not([aria-checked="true"]) {
+  background: #ffffff14;
+}
 .player-options-menu button:focus-visible {
-  outline: 1px solid var(--amber);
+  outline: 1px solid var(--player-text);
   outline-offset: -1px;
 }
 .player-options-menu svg { width: 14px; height: 14px; }
@@ -977,7 +982,7 @@ progress::-moz-progress-bar {
   height: 42%;
 }
 .play-feedback b {
-  background: var(--player-menu);
+  background: #181624ed;
   border-radius: 6px;
   padding: 2px 8px;
   font-size: 13px;
