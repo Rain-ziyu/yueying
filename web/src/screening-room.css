@@ -78,18 +78,51 @@
 .bullet-toggle span { position: absolute; inset-block-start: 50%; transform: translateY(-58%); font-size: 9px; line-height: 1; font-weight: 700; }
 .bullet-toggle svg { width: 22px; height: 22px; }
 .bullet-toggle[aria-pressed=true]:not(:hover) { color: white; background: transparent; }
-.controls:has(.volume-control[open], .danmaku-input:focus-within) { opacity: 1; pointer-events: auto; }
-.volume-control { position: relative; }
-.volume-control summary { list-style: none; cursor: pointer; }
-.volume-control summary::-webkit-details-marker { display: none; }
-.volume-panel {
-  position: absolute; left: -36px; bottom: calc(100% + 8px); z-index: 3;
-  display: flex; align-items: center; gap: 6px; padding: 8px; border-radius: 9px;
-  color: white; background: var(--player-menu); backdrop-filter: blur(8px); border: 1px solid var(--player-panel-line);
+.controls:has(.danmaku-input:focus-within) { opacity: 1; pointer-events: auto; }
+.player .transport { column-gap: 12px; }
+.player .transport-settings { gap: clamp(3px, .7cqw, 12px); }
+.player .more-button { min-width: 44px; }
+.player dialog.player-sheet {
+  --sheet-accent: #925425;
+  width: min(430px, calc(100% - 24px));
+  max-height: min(90dvh, 570px);
+  overscroll-behavior: contain;
+  background: color-mix(in srgb, var(--card) 96%, transparent);
+  backdrop-filter: blur(18px);
+  border-radius: 18px;
+  color: var(--ink);
 }
-.volume-panel button { display: grid; place-items: center; color: white; padding: 3px; }
-.volume-panel input { width: 82px; accent-color: var(--amber); }
-.volume-panel output { min-width: 3em; font-size: 11px; }
+.dark .player dialog.player-sheet { --sheet-accent: #ffcd96; }
+.player dialog.player-sheet::backdrop { background: #10121b55; backdrop-filter: none; }
+.player-sheet .dialog-body { padding: 16px 20px 12px; }
+.player-sheet .section-head h2 { font: 650 18px/1.4 var(--sans); }
+.player-sheet .icon-btn { width: 44px; height: 44px; }
+.sheet-actions { display: flex; gap: 8px; margin: 10px 0 16px; }
+.sheet-actions button {
+  flex: 1; min-width: 0; display: grid; place-items: center; gap: 6px;
+  background: var(--paper); color: var(--ink);
+  border-radius: 12px; padding: 13px 4px 10px; font-size: 13px;
+}
+.sheet-actions svg { width: 22px; height: 22px; }
+.sheet-actions button[aria-pressed=true] { color: var(--sheet-accent); }
+.sheet-actions button:enabled:hover { background: var(--soft); }
+.sheet-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 50px; border-top: 1px solid var(--line); font-size: 14px; }
+.sheet-row > span { flex: none; font-weight: 600; }
+.sheet-choices, .sheet-volume { display: flex; align-items: center; justify-content: end; min-width: 0; }
+.sheet-choices { flex-wrap: wrap; }
+.sheet-choices button, .sheet-volume button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-height: 44px; min-width: 38px; border-radius: 8px; padding: 0 8px;
+  color: var(--sub); font-variant-numeric: tabular-nums;
+}
+.sheet-choices button[aria-pressed=true] { color: var(--sheet-accent); font-weight: 700; }
+.sheet-choices button:enabled:hover, .sheet-volume button:hover { background: var(--paper); }
+.sheet-choices svg { width: 15px; height: 15px; }
+.sheet-volume { gap: 4px; width: min(230px, 75%); }
+.sheet-volume input { flex: 1; min-width: 0; height: 32px; accent-color: var(--sheet-accent); }
+.sheet-volume output { width: 4ch; text-align: right; color: var(--sub); font-variant-numeric: tabular-nums; }
+.sheet-quality, .sheet-quality-note { display: none; }
+body:has(.player-sheet[open]) { overflow: hidden; }
 .sync-toast { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); padding: 5px 12px; background: var(--player-menu); color: white; border-radius: 6px; pointer-events: none; }
 .expanded .controls { padding: 24px clamp(12px, 3vw, 48px) max(12px, env(safe-area-inset-bottom)); }
 .expanded .transport { gap: clamp(4px, 1vw, 20px); }
@@ -110,16 +143,20 @@ body:has(.player.wide) { overflow: hidden; }
 }
 @container (max-width: 540px) {
   .controls, .expanded .controls { padding: 8px 8px 6px; }
-  .transport { display: grid; grid-template-columns: minmax(0,1fr); justify-content: stretch; gap: 0; }
-  .transport-playback, .transport-settings { width: 100%; margin: 0; }
-  .transport-settings { justify-content: end; }
-  .transport .time { position: static; margin-inline-start: auto; }
-  .player-options-menu { inset-block-end: calc(100% + 3px); }
-  .quality-options .player-options-menu { inset-inline: 0 auto; }
+  .transport { flex-wrap: nowrap; }
+  .transport-playback, .transport-settings { gap: 1px; }
+  .transport .time { position: static; }
+  .transport .player-button { min-width: 44px; min-height: 44px; }
+  .expanded .transport { flex-wrap: wrap; }
   .expanded .danmaku-input { width: 100%; max-width: none; }
 }
 @media (max-width: 960px) {
   .cinema-room .layout { grid-template-columns: minmax(0,1fr); }
+  .source-strip { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: minmax(0,1fr); overflow: visible; }
+  .source-strip .asset { padding: 9px 12px; }
+  .source-strip .asset-select { min-height: 44px; }
+  .source-strip .asset > small { display: block; margin-inline-start: 46px; }
+
   .conversation .message-log { flex: none; height: 170px; }
   .audience-preview { justify-content: start; }
   .mini-member { flex-basis: 56px; }
@@ -132,4 +169,18 @@ body:has(.player.wide) { overflow: hidden; }
   .screen-heading h1 { flex: 1; }
   .source-shelf, .recommend-shelf { padding: 14px; }
   .source-upload { justify-content: start; }
+}
+
+@media (max-width: 760px) {
+  .transport-settings .quality-options { display: none; }
+  .player-sheet .sheet-quality { display: flex; }
+  .sheet-quality-note { display: block; padding-bottom: 8px; font-size: 12px; color: var(--sub); }
+  .player dialog.player-sheet {
+    width: 100%; max-width: none; max-height: 86dvh;
+    inset: auto 0 0; margin: 0; border-radius: 20px 20px 0 0;
+    border: 0; box-shadow: 0 -8px 36px #0d102024;
+  }
+  .player-sheet .dialog-body {
+    padding: 10px max(16px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
 }

@@ -48,7 +48,10 @@ try {
     const response = {
       "/api/v1/room": { title: "播放器验证", self: owner },
       "/api/v1/room/members": [guest],
-      "/api/v1/assets": [{ id: asset, name: "测试视频", transcode: "ready" }],
+      "/api/v1/assets": [
+        { id: asset, name: "测试视频", transcode: "ready" },
+        { id: "next", name: "下一部影片", transcode: "" },
+      ],
       ["/api/v1/assets/" + asset + "/play"]: { url: clipUrl, ttl: 3600 },
       ["/api/v1/assets/" + asset + "/low"]: { status: "ready" },
     };
@@ -90,7 +93,9 @@ try {
 
   const player = page.locator(".player");
   const quality = player.getByRole("button", { name: /^本机画质/ });
-  const pip = player.getByRole("button", { name: "画中画", exact: true });
+  const more = player.getByRole("button", { name: "更多播放设置" });
+  const sheet = player.getByRole("dialog", { name: "播放设置" });
+  const pip = sheet.getByRole("button", { name: "画中画", exact: true });
   const log = page.getByRole("log", { name: "弹幕记录" });
   const sidebar = page.getByRole("complementary", { name: "房间互动" });
   await page.waitForFunction(
@@ -119,7 +124,7 @@ try {
   await log.getByText("只在聊天区显示", { exact: false }).waitFor();
   assert.equal(await player.locator(".bullet").count(), 0);
   await bullets.click();
-  await player.locator(".volume-control summary").click();
+  await more.click();
   await player.getByRole("slider", { name: "视频音量大小" }).fill("0.4");
   await page.waitForFunction(() => document.querySelector(".stage video").volume === 0.4);
   await player.getByRole("button", { name: "视频静音", exact: true }).click();
@@ -128,6 +133,33 @@ try {
 
   for (const width of [320, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 800 });
+    const [first, second] = await page.locator(".source-strip .asset").evaluateAll(items => items.map(el => el.getBoundingClientRect().toJSON()));
+    if (width <= 960) {
+      assert.ok(second.y >= first.bottom && second.left === first.left && second.width === first.width);
+    } else {
+      assert.ok(second.x >= first.right && second.top === first.top);
+    }
+    if (width <= 760) {
+      assert.equal(await quality.count(), 0);
+      const buttons = await player.locator(".transport .player-button:visible").evaluateAll(items => items.map(el => el.getBoundingClientRect().toJSON()));
+      assert.equal(buttons.length, 4);
+      assert.ok(buttons.every(b => b.width >= 44 && b.height >= 44 && b.top === buttons[0].top));
+      await more.click();
+      const dialog = await sheet.boundingBox();
+      assert.ok(dialog.width <= width && dialog.height < 800);
+      const low = sheet.getByRole("button", { name: /省流/ });
+      if (width === 320) {
+        await Promise.all([
+          page.waitForRequest(r => new URL(r.url()).searchParams.get("quality") === "low"),
+          low.click(),
+        ]);
+        assert.equal(await low.getAttribute("aria-pressed"), "true");
+        await sheet.getByRole("button", { name: "默认画质" }).click();
+      }
+      await sheet.getByRole("button", { name: "关闭", exact: true }).click();
+      assert.equal(await more.evaluate(el => el === document.activeElement), true);
+      continue;
+    }
     await quality.click();
     const menu = player.getByRole("menu", { name: "本机画质" });
     const [box, origin, viewport] = await Promise.all([
@@ -136,7 +168,7 @@ try {
     assert.ok(box.y + box.height <= origin.y && box.y >= viewport.y, String(width));
     assert.ok(box.x >= viewport.x && box.x + box.width <= viewport.x + viewport.width, String(width));
     for (const group of [".transport-playback", ".transport-settings"]) {
-      const row = await player.locator(group + " .player-button").evaluateAll(buttons =>
+      const row = await player.locator(group + " .player-button:visible").evaluateAll(buttons =>
         buttons.map(button => button.getBoundingClientRect().toJSON()),
       );
       assert.ok(row.every(b => Math.abs(b.top - row[0].top) < 1 && b.left >= viewport.x &&
@@ -163,10 +195,9 @@ try {
   assert.ok(qualityRequests.some(path => path.endsWith("/low?retry=1")));
   assert.equal(nextCommand.promise, duringQualityChange, "quality is local to the viewer");
 
-  const rate = player.getByRole("button", { name: /^倍速/ });
-  await rate.click();
+  await more.click();
   const rateCommand = await expectCommand("rate", () =>
-    player.getByRole("menuitemradio", { name: "1.25×" }).click(),
+    sheet.getByRole("button", { name: "1.25×" }).click(),
   );
   assert.equal(rateCommand.state.rate, 1.25);
   sendState(1.25, 2);
@@ -174,6 +205,10 @@ try {
   const webMode = player.getByRole("button", { name: "网页全屏" });
   await webMode.click();
   const composer = player.getByRole("textbox", { name: "弹幕内容" });
+  await more.click();
+  await page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "hidden" });
+  assert.ok(await player.evaluate(el => el.classList.contains("wide")), "Escape dismisses settings first");
   await composer.fill("草稿跨模式保留");
   assert.equal(await page.evaluate(() => document.fullscreenElement), null);
   const viewport = await player.boundingBox();
@@ -182,15 +217,20 @@ try {
   await page.keyboard.press("Escape");
   assert.equal(await sidebar.getByRole("textbox", { name: "弹幕内容" }).inputValue(), "草稿跨模式保留");
   await player.getByRole("button", { name: "全屏", exact: true }).click();
+  await more.click();
+  const seek = await expectCommand("seek", () => sheet.getByRole("button", { name: "快进 10 秒" }).click());
+  assert.equal(seek.state.position, await player.locator("video").evaluate(video => video.duration));
+  await sheet.getByRole("button", { name: "关闭", exact: true }).click();
   assert.equal(await composer.inputValue(), "草稿跨模式保留");
   await player.getByRole("button", { name: "发送弹幕" }).click();
   await player.locator(".bullet", { hasText: "草稿跨模式保留" }).waitFor();
   await player.getByRole("button", { name: "退出全屏", exact: true }).click();
   await log.getByText("草稿跨模式保留", { exact: false }).waitFor();
 
+  await more.click();
   await pip.click();
   await page.waitForFunction(() => document.pictureInPictureElement === document.querySelector(".stage video"));
-  assert.equal(await pip.getAttribute("aria-pressed"), "true");
+  assert.ok(await sheet.isHidden());
   await expectCommand("play", () => page.evaluate(() => window.mediaActions.play({ action: "play" })));
   sendState(1.25, 3, true);
   await page.waitForFunction(() => {
@@ -202,17 +242,20 @@ try {
   await page.waitForFunction(() => document.pictureInPictureElement?.paused);
 
   await page.evaluate(() => document.exitPictureInPicture());
-  await player.getByRole("button", { name: "画中画", pressed: false }).waitFor();
+  await page.waitForFunction(() => !document.pictureInPictureElement);
   socket.send(JSON.stringify({ type: "access", self: guest }));
   presence([{ ...roster[0], playback: { version: 4, at: Date.now(), rate: 1.25, asset, position: 2, phase: "paused" } }, guest]);
-  await player.getByRole("button", { name: /^倍速/, disabled: true }).waitFor();
-  assert.ok(await sidebar.getByRole("textbox", { name: "弹幕内容" }).isDisabled());
+  await more.click();
+  await sheet.getByRole("button", { name: "1.25×", disabled: true }).waitFor();
+  assert.ok(await sheet.getByRole("button", { name: "后退 10 秒" }).isDisabled());
   const beforeSync = nextCommand.promise;
   await player.getByRole("button", { name: "同步房主进度" }).click();
   await page.waitForFunction(() => Math.abs(document.querySelector(".stage video").currentTime - 2) < 0.1);
+  assert.ok(await sidebar.getByRole("textbox", { name: "弹幕内容" }).isDisabled());
   assert.equal(nextCommand.promise, beforeSync, "syncing a guest must not seek the room");
+  await more.click();
   await pip.click();
-  await player.getByRole("button", { name: "画中画", pressed: true }).waitFor();
+  await page.waitForFunction(() => !!document.pictureInPictureElement);
   const whenGuestPlays = nextCommand.promise;
   await page.evaluate(() => window.mediaActions.play({ action: "play" }));
   const guestCommand = await Promise.race([whenGuestPlays, wait(250, undefined, { ref: false })]);

@@ -514,12 +514,6 @@ video {
   height: 20px;
   fill: currentColor;
 }
-.player-skip { gap: 1px; }
-.player-skip svg { width: 14px; height: 14px; }
-.player-skip span {
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-}
 .player-options { position: relative; }
 .player-options-trigger {
   gap: 4px;

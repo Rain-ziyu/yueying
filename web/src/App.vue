@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, onMounted, onBeforeUnmount } from "vue";
+import { computed, nextTick, ref, watch, onMounted, onBeforeUnmount } from "vue";
 import {
   Link as LinkIcon,
   Check,
@@ -7,6 +7,7 @@ import {
   Film,
   FolderOpen,
   LogOut,
+  Ellipsis,
   Maximize,
   MessageSquare,
   MessageSquareOff,
@@ -825,9 +826,16 @@ function control(p: Partial<State>) {
     }),
   );
 }
+const moreButton = ref<HTMLButtonElement>();
+const settingsOpen = ref(false);
+function closeSettings() {
+  settingsOpen.value = false;
+  nextTick(() => moreButton.value?.focus({ preventScroll: true }));
+  revealControls();
+}
 const controlsVisible = ref(false);
 const showControls = computed(() =>
-  controlsVisible.value || (!!state.value.asset && (!state.value.playing || blocked.value)),
+  settingsOpen.value || controlsVisible.value || (!!state.value.asset && (!state.value.playing || blocked.value)),
 );
 let controlsTimer = 0;
 function revealControls() {
@@ -841,7 +849,10 @@ function revealControls() {
 }
 watch(() => state.value.asset, asset => {
   revealControls();
-  if (!asset) closePictureInPicture();
+  if (!asset) {
+    settingsOpen.value = false;
+    closePictureInPicture();
+  }
 });
 function clickPicture(event: MouseEvent) {
   const firstTap =
@@ -952,6 +963,7 @@ function chat() {
   }
 }
 function leave() {
+  settingsOpen.value = false;
   clearTimeout(syncTimer);
   syncNotice.value = "";
   messageHistory.value = [];
@@ -1024,7 +1036,7 @@ async function toggleWebMode() {
   revealControls();
 }
 function escapeWebMode(e: KeyboardEvent) {
-  if (e.key === "Escape" && !e.defaultPrevented && !fullscreenActive.value) wide.value = false;
+  if (e.key === "Escape" && !settingsOpen.value && !e.defaultPrevented && !fullscreenActive.value) wide.value = false;
 }
 function toggleBullets() {
   bulletsEnabled.value = !bulletsEnabled.value;
@@ -1358,29 +1370,6 @@ onBeforeUnmount(() => {
                 >
                   <Pause v-if="togglePauses" aria-hidden="true" /><Play v-else aria-hidden="true" />
                 </button>
-                <button class="player-button" aria-label="同步房主进度" title="同步房主进度"
-                  :disabled="!connected || !duration || !state.asset" @click="syncToHost().catch(fail)"><RefreshCw /></button>
-                <PlayerVolume v-model:volume="volume" v-model:muted="muted" />
-                <button
-                  type="button"
-                  class="player-button player-skip"
-                  aria-label="−10秒"
-                  title="后退 10 秒"
-                  :disabled="!connected || !state.asset || !can('back')"
-                  @click="control({ position: Math.max(0, target() - 10) })"
-                >
-                  <RotateCcw aria-hidden="true" /><span>10</span>
-                </button>
-                <button
-                  type="button"
-                  class="player-button player-skip"
-                  aria-label="+10秒"
-                  title="快进 10 秒"
-                  :disabled="!connected || !state.asset || !can('forward')"
-                  @click="control({ position: Math.min(duration, target() + 10) })"
-                >
-                  <RotateCw aria-hidden="true" /><span>10</span>
-                </button>
                 <span class="time">
                   {{ timeLabel(position) }} <i>/</i> {{ timeLabel(duration) }}
                 </span>
@@ -1399,32 +1388,13 @@ onBeforeUnmount(() => {
                   :value="quality"
                   @select="setQuality"
                 />
-                <PlayerOptions
-                  label="倍速"
-                  :disabled="!connected || !can('rate')"
-                  :options="rateOptions"
-                  :value="state.rate"
-                  @select="rate => control({ rate })"
-                />
-                <button
-                  v-if="state.asset && pipSupported"
-                  type="button"
-                  class="player-button"
-                  aria-label="画中画"
-                  :aria-pressed="pipActive"
-                  :title="pipActive ? '退出画中画' : '画中画'"
-                  :disabled="!pipReady && !pipActive"
-                  @click="togglePictureInPicture"
-                >
-                  <PictureInPicture2 aria-hidden="true" />
-                </button>
                 <button class="player-button bullet-toggle" aria-label="显示弹幕" :aria-pressed="bulletsEnabled"
                   :title="bulletsEnabled ? '关闭弹幕' : '开启弹幕'" @click="toggleBullets">
                   <template v-if="bulletsEnabled"><MessageSquare aria-hidden="true" /><span aria-hidden="true">弹</span></template>
                   <MessageSquareOff v-else aria-hidden="true" />
                 </button>
-                <button class="player-button" aria-label="网页全屏" :aria-pressed="wide"
-                  :title="wide ? '退出网页全屏' : '网页全屏'" @click="toggleWebMode().catch(fail)"><AppWindow /></button>
+                <button ref="moreButton" class="player-button more-button" aria-label="更多播放设置" title="更多播放设置"
+                  aria-haspopup="dialog" :aria-expanded="settingsOpen" @click="settingsOpen = true"><Ellipsis /></button>
                 <button
                   type="button"
                   class="player-button"
@@ -1438,6 +1408,52 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </div>
+          <DialogPanel v-if="settingsOpen" title="播放设置" class="player-sheet" @close="closeSettings">
+            <div class="sheet-actions">
+              <button :disabled="!connected || !duration || !state.asset" @click="closeSettings(); syncToHost().catch(fail)">
+                <RefreshCw /><span>同步房主进度</span>
+              </button>
+              <button v-if="state.asset && pipSupported" :aria-pressed="pipActive" :disabled="!pipReady && !pipActive"
+                @click="closeSettings(); togglePictureInPicture()">
+                <PictureInPicture2 /><span>{{ pipActive ? '退出画中画' : '画中画' }}</span>
+              </button>
+              <button :aria-pressed="wide" @click="closeSettings(); toggleWebMode().catch(fail)">
+                <AppWindow /><span>{{ wide ? '退出网页全屏' : '网页全屏' }}</span>
+              </button>
+            </div>
+            <div class="sheet-rows">
+              <div v-if="state.asset" class="sheet-row sheet-quality" role="group" aria-label="本机画质">
+                <span>画质</span>
+                <div class="sheet-choices">
+                  <button v-for="option in qualityOptions" :key="option.value" :aria-pressed="quality === option.value"
+                    @click="quality !== option.value && setQuality(option.value)">{{ option.label }}</button>
+                </div>
+              </div>
+              <p v-if="qualityNote" class="sheet-quality-note" role="status">{{ qualityNote }}</p>
+              <div class="sheet-row" role="group" aria-label="播放倍速">
+                <span>倍速</span>
+                <div class="sheet-choices">
+                  <button v-for="rate in rateOptions" :key="rate.value" :disabled="!connected || !can('rate')"
+                    :aria-pressed="rate.value === state.rate" @click="rate.value !== state.rate && control({ rate: rate.value })">{{ rate.label }}</button>
+                </div>
+              </div>
+              <div class="sheet-row">
+                <span>音量</span>
+                <PlayerVolume v-model:volume="volume" v-model:muted="muted" />
+              </div>
+              <div class="sheet-row" role="group" aria-label="调整进度">
+                <span>调整进度</span>
+                <div class="sheet-choices">
+                  <button :disabled="!connected || !state.asset || !can('back')" @click="control({ position: Math.max(0, target() - 10) })">
+                    <RotateCcw />后退 10 秒
+                  </button>
+                  <button :disabled="!connected || !state.asset || !can('forward')" @click="control({ position: Math.min(duration, target() + 10) })">
+                    <RotateCw />快进 10 秒
+                  </button>
+                </div>
+              </div>
+            </div>
+          </DialogPanel>
         </div>
         <div class="screen-actions">
           <span class="connection" :class="{ online: connected }"><i></i>{{ connected ? "已连接" : "连接中…" }}</span>
