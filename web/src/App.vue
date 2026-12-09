@@ -9,6 +9,9 @@ import {
   LogOut,
   Maximize,
   MessageSquare,
+  MessageSquareOff,
+  AppWindow,
+  Radio,
   Minimize,
   Pause,
   PictureInPicture2,
@@ -16,7 +19,6 @@ import {
   RefreshCw,
   RotateCcw,
   RotateCw,
-  Send,
   Upload as UploadIcon,
 } from "@lucide/vue";
 import { api, endpoint, constrainedNetwork, upload, type Member, type UploadPhase } from "./api";
@@ -32,11 +34,16 @@ import ThemeToggle from "./ThemeToggle.vue";
 import DialogPanel from "./DialogPanel.vue";
 import RoomManagement from "./RoomManagement.vue";
 import PlayerOptions from "./PlayerOptions.vue";
+import PlayerVolume from "./PlayerVolume.vue";
+import RoomAvatar from "./RoomAvatar.vue";
+import RoomAudience from "./RoomAudience.vue";
+import DanmakuInput from "./DanmakuInput.vue";
 import {
   roomInfo,
   remember,
   type RoomInfo,
-  type Access,
+  type RoomMessage,
+  type Participant,
   type Ability,
 } from "./rooms";
 type State = {
@@ -53,7 +60,7 @@ type PictureInPictureVideo = HTMLVideoElement & {
   webkitSetPresentationMode?: (mode: "inline" | "picture-in-picture") => void;
 };
 const { shell, dark, theme, appearance } = useAppearance();
-const panel=ref<"invite"|"members"|"sources"|null>(null);
+const panel=ref<"invite"|null>(null);
 const member = ref<Member | null>(null);
 const info = ref<RoomInfo>();
 const manage = ref(false),
@@ -167,19 +174,23 @@ let socket: WebSocket | undefined,
   loaded = "",
   seq = 0,
   request = 0;
-type Participant = Access & {
-  name: string;
-  rtt: number | null;
-  playback?: {
-    version?: number;
-    at?: number;
-    rate?: number;
-    asset: string;
-    position: number;
-    phase: "playing" | "paused" | "buffering";
-  };
-};
 const members = ref<Participant[]>([]);
+const host = computed(() => members.value.find(person => person.role === "owner"));
+const hostName = computed(() => host.value?.name || info.value?.ownerName ||
+  (info.value?.self.role === "owner" ? member.value?.name : "") || "房主");
+const hostStatus = computed(() => {
+  if (!connected.value) return "连接中…";
+  if (host.value) return state.value.asset ? memberProgress(host.value) : "在线 · 等待放映";
+  if (info.value?.self.role === "legacy") return "共同管理";
+  return info.value?.self.role === "owner" ? "在线" : "房主未在线";
+});
+const portraits = ref<Record<string, string>>({});
+const messageHistory = ref<RoomMessage[]>([]);
+const bulletsEnabled = ref(true);
+const volume = ref(1), muted = ref(false);
+const sourceShelf = ref<HTMLElement>();
+const syncNotice = ref("");
+let syncTimer = 0;
 const ahead = ref(0),
   waiting = ref(false),
   blocked = ref(false),
@@ -255,7 +266,7 @@ const feedback = computed(() => {
   if (pendingNames.value.length)
     return "等待缓冲 · " + pendingNames.value.join("、");
   if (!state.value.playing)
-    return canToggle.value ? "已暂停 · 继续播放" : toggleLabel.value;
+    return canToggle.value ? "" : toggleLabel.value;
   if (blocked.value) return "点按播放";
   if (waiting.value) return "缓冲中";
   return showPlay.value ? toggleLabel.value : "";
@@ -450,6 +461,7 @@ function connect() {
         rtc: true,
         voice: typeof AudioContext !== "undefined",
         presence: true,
+        roomDetails: true,
         assetEvents: true,
         bufferSync: true,
       }),
@@ -504,6 +516,8 @@ function connect() {
     if (m.type === "assets") refresh().catch(fail);
     if (m.type === "settings") reloadInfo().catch(fail);
     if (m.type === "presence") members.value = m.members;
+    if (m.type === "portraits") Object.assign(portraits.value, m.avatars);
+    if (m.type === "chatHistory") messageHistory.value = m.messages;
     if (m.type === "bufferWait" && m.version === state.value.version) {
       if (!pendingNames.value.length) gateStarted = performance.now();
       pendingNames.value = m.names;
@@ -556,6 +570,10 @@ function connect() {
     }
     if (m.type === "chat") {
       const id = ++seq;
+      messageHistory.value = [...messageHistory.value.slice(-99), {
+        id: m.id || String(id), name: m.name, text: m.text, at: m.at,
+      }];
+      if (!bulletsEnabled.value) return;
       chats.value.push({ id, line: id % 5, text: m.name + " · " + m.text });
       setTimeout(
         () => (chats.value = chats.value.filter((v) => v.id !== id)),
@@ -700,6 +718,16 @@ function startPlayback(v: HTMLVideoElement) {
       if (playAttempt === attempt) playAttempt = undefined;
     });
 }
+let followHostVersion: number | undefined;
+function hostPosition() {
+  if (!host.value || host.value.id === info.value?.self.id) return;
+  const sample = host.value.playback;
+  if (!sample?.at || sample.asset !== state.value.asset || sample.version !== state.value.version) return;
+  const age = (performance.timeOrigin + performance.now() + offset - sample.at) / 1000;
+  if (age < -1 || age > 12 || !Number.isFinite(sample.position)) return;
+  return Math.max(0, sample.position + (sample.phase === "playing" ? Math.max(age, 0) * (sample.rate || 1) : 0));
+}
+
 async function align() {
   const v = video.value,
     s = state.value;
@@ -711,7 +739,7 @@ async function align() {
   if (v.readyState < 1) return;
   const now = performance.now();
   const t = Math.min(
-    target(),
+    (followHostVersion === s.version ? hostPosition() : undefined) ?? target(),
     Number.isFinite(v.duration) ? v.duration : Infinity,
   );
   const drift = t - v.currentTime;
@@ -918,12 +946,17 @@ async function transcode(id: string) {
   }
 }
 function chat() {
-  if (text.value.trim() && connected.value) {
+  if (text.value.trim() && connected.value && can("chat")) {
     socket?.send(JSON.stringify({ type: "chat", text: text.value.trim() }));
     text.value = "";
   }
 }
 function leave() {
+  clearTimeout(syncTimer);
+  syncNotice.value = "";
+  messageHistory.value = [];
+  portraits.value = {};
+  followHostVersion = undefined;
   closePictureInPicture();
   panel.value=null;
   listRequest++;
@@ -976,15 +1009,41 @@ function leave() {
 }
 async function fullscreen() {
   if (document.fullscreenElement) await document.exitFullscreen();
-  else if (stage.value?.requestFullscreen)
+  else if (stage.value?.requestFullscreen) {
     await stage.value.requestFullscreen();
-  else wide.value = !wide.value;
+    wide.value = false;
+  } else wide.value = !wide.value;
 }
 
 const fullscreenActive = ref(false);
-const fullscreenLabel = computed(() =>
-  wide.value ? "退出影院" : fullscreenActive.value ? "退出全屏" : "全屏",
-);
+const expandedPlayer = computed(() => wide.value || fullscreenActive.value);
+const fullscreenLabel = computed(() => fullscreenActive.value ? "退出全屏" : "全屏");
+async function toggleWebMode() {
+  if (fullscreenActive.value) await document.exitFullscreen();
+  wide.value = !wide.value;
+  revealControls();
+}
+function escapeWebMode(e: KeyboardEvent) {
+  if (e.key === "Escape" && !e.defaultPrevented && !fullscreenActive.value) wide.value = false;
+}
+function toggleBullets() {
+  bulletsEnabled.value = !bulletsEnabled.value;
+  chats.value = [];
+}
+async function syncToHost() {
+  followHostVersion = state.value.version;
+  needsSeek = true;
+  await align();
+  syncNotice.value = hostPosition() !== undefined ? "已同步房主进度" : "已对齐房间进度";
+  clearTimeout(syncTimer);
+  syncTimer = window.setTimeout(() => { syncNotice.value = ""; }, 2000);
+}
+async function selectSource() {
+  if (document.fullscreenElement) await document.exitFullscreen();
+  wide.value = false;
+  sourceShelf.value?.focus();
+  sourceShelf.value?.scrollIntoView({ block: "start" });
+}
 function updateFullscreen() {
   fullscreenActive.value = document.fullscreenElement === stage.value;
   revealControls();
@@ -1083,6 +1142,7 @@ async function copyInvitation(link: boolean) {
   }
 }
 onMounted(() => {
+  window.addEventListener("keydown", escapeWebMode);
   document.addEventListener("fullscreenchange", updateFullscreen);
   const raw = sessionStorage.getItem("member");
   if (raw) {
@@ -1106,6 +1166,7 @@ onMounted(() => {
   }, 500);
 });
 onBeforeUnmount(() => {
+  window.removeEventListener("keydown", escapeWebMode);
   document.removeEventListener("fullscreenchange", updateFullscreen);
   clearTimeout(controlsTimer);
   clearInterval(tick);
@@ -1131,31 +1192,6 @@ onBeforeUnmount(() => {
   </header>
 
   <article class="room shell">
-    <div class="room-head">
-      <h1>{{ info?.title || "观影房间" }}</h1>
-      <span class="connection" :class="{ online: connected }"
-        ><i></i>{{ connected ? "已连接" : "连接中…" }}</span
-      >
-      <div class="invite-tools">
-        <button
-          v-if="session && !member.accountId"
-          class="invite-link"
-          @click="bindCurrent().catch(fail)"
-        >
-          绑定当前房间身份
-        </button>
-        <button class="invite-link" @click="copyNotice='';manualCopy='';panel='invite'"><LinkIcon/>邀请朋友</button>
-        <button
-          v-if="info?.self.role === 'owner'"
-          class="invite-link"
-          aria-haspopup="dialog"
-          @click="showPermissions('')"
-        >
-          房间管理
-        </button>
-
-      </div>
-    </div>
     <DialogPanel v-if="panel==='invite'" title="邀请朋友" @close="panel=null">
       <div class="invite-pass"><div class="pass-art"></div><strong>{{info?.title || "观影房间"}}</strong><small>房间码</small><b>{{member.invite.match(/.{1,4}/g)?.join(" ")}}</b></div>
       <div class="invite-actions"><button class="invite-link" @click="copyInvitation(false)"><Copy/>复制房间码</button><button class="invite-link" @click="copyInvitation(true)"><LinkIcon/>复制链接</button></div>
@@ -1188,10 +1224,18 @@ onBeforeUnmount(() => {
     <div class="layout">
       <section class="screen-column" aria-label="放映区">
         <div id="room-camera-tracks"></div>
+        <header class="screen-heading">
+          <div class="host-identity">
+            <RoomAvatar :name="hostName" :src="host ? portraits[host.id] : undefined" />
+            <div><small>房主</small><strong>{{ hostName }}</strong></div>
+          </div>
+          <span class="host-status">{{ hostStatus }}</span>
+          <h1>{{ info?.title || "观影房间" }}</h1>
+        </header>
         <div
           ref="stage"
           class="player"
-          :class="{ wide }"
+          :class="{ wide, expanded: expandedPlayer }"
           @pointermove="$event.pointerType !== 'touch' && revealControls()"
           @focusin="revealControls"
           @keydown="revealControls"
@@ -1199,6 +1243,9 @@ onBeforeUnmount(() => {
           <div class="stage">
             <video
               ref="video"
+              :volume.prop="volume"
+              :muted.prop="muted"
+              @volumechange="video && (volume = video.volume, muted = video.muted)"
               playsinline
               preload="auto"
               @click="clickPicture"
@@ -1232,7 +1279,7 @@ onBeforeUnmount(() => {
               @error="mediaError"
             ></video>
             <div
-              v-if="state.asset && feedback"
+              v-if="state.asset && (feedback || !state.playing)"
               class="play-feedback"
               aria-live="polite"
             >
@@ -1250,16 +1297,15 @@ onBeforeUnmount(() => {
                   <RefreshCw v-if="!connected || pendingToggle !== null" />
                   <Pause v-else-if="togglePauses" /><Play v-else />
                 </span>
-                <b>{{ feedback }}</b>
+                <b v-if="feedback">{{ feedback }}</b>
               </button>
             </div>
             <div v-if="!state.asset" class="empty-stage">
-
               <div>
                 <Film />
                 <h2>等待放映</h2>
                 <p>为房间选一部影片。</p>
-                <button class="stage-pick" @click="panel='sources'">选择片源</button>
+                <button class="stage-pick" @click="selectSource().catch(fail)">选择片源</button>
               </div>
             </div>
             <div
@@ -1271,8 +1317,9 @@ onBeforeUnmount(() => {
               {{ c.text }}
             </div>
           </div>
+          <span v-if="syncNotice" class="sync-toast" role="status">{{ syncNotice }}</span>
           <div
-            v-if="state.asset || wide"
+            v-if="state.asset || expandedPlayer"
             class="controls"
             :class="{ 'controls-visible': showControls }"
             @pointerdown="revealControls"
@@ -1311,6 +1358,9 @@ onBeforeUnmount(() => {
                 >
                   <Pause v-if="togglePauses" aria-hidden="true" /><Play v-else aria-hidden="true" />
                 </button>
+                <button class="player-button" aria-label="同步房主进度" title="同步房主进度"
+                  :disabled="!connected || !duration || !state.asset" @click="syncToHost().catch(fail)"><RefreshCw /></button>
+                <PlayerVolume v-model:volume="volume" v-model:muted="muted" />
                 <button
                   type="button"
                   class="player-button player-skip"
@@ -1338,9 +1388,11 @@ onBeforeUnmount(() => {
                   已缓冲 {{ Math.floor(ahead) }} 秒
                 </small>
               </div>
+              <DanmakuInput v-if="expandedPlayer" v-model="text" :connected="connected" :allowed="can('chat')" @send="chat" />
               <div class="transport-settings">
                 <PlayerOptions
                   v-if="state.asset"
+                  class="quality-options"
                   label="本机画质"
                   :compact-label="quality === 'low' ? '360p' : '画质'"
                   :options="qualityOptions"
@@ -1366,41 +1418,48 @@ onBeforeUnmount(() => {
                 >
                   <PictureInPicture2 aria-hidden="true" />
                 </button>
+                <button class="player-button bullet-toggle" aria-label="显示弹幕" :aria-pressed="bulletsEnabled"
+                  :title="bulletsEnabled ? '关闭弹幕' : '开启弹幕'" @click="toggleBullets">
+                  <template v-if="bulletsEnabled"><MessageSquare aria-hidden="true" /><span aria-hidden="true">弹</span></template>
+                  <MessageSquareOff v-else aria-hidden="true" />
+                </button>
+                <button class="player-button" aria-label="网页全屏" :aria-pressed="wide"
+                  :title="wide ? '退出网页全屏' : '网页全屏'" @click="toggleWebMode().catch(fail)"><AppWindow /></button>
                 <button
                   type="button"
                   class="player-button"
                   :aria-label="fullscreenLabel"
                   :title="fullscreenLabel"
-                  @click="wide ? (wide = false) : fullscreen().catch(fail)"
+                  @click="fullscreen().catch(fail)"
                 >
-                  <Minimize v-if="wide || fullscreenActive" aria-hidden="true" />
+                  <Minimize v-if="fullscreenActive" aria-hidden="true" />
                   <Maximize v-else aria-hidden="true" />
                 </button>
               </div>
             </div>
           </div>
         </div>
-        <div class="watch-actions">
-          <div class="room-shortcuts">
-            <button class="invite-link" @click="panel='members'">在线成员 · {{members.length}}</button>
-            <button class="invite-link" @click="panel='sources'">房间片源</button>
-          </div>
-          <form class="chat" @submit.prevent="chat">
-            <label for="danmaku"><MessageSquare />弹幕</label
-            ><input
-              id="danmaku"
-              v-model="text"
-              maxlength="200"
-              :disabled="!can('chat')"
-              :placeholder="can('chat') ? '发一条实时弹幕' : '当前已禁言'"
-            />
+        <div class="screen-actions">
+          <span class="connection" :class="{ online: connected }"><i></i>{{ connected ? "已连接" : "连接中…" }}</span>
+          <div class="invite-tools">
             <button
-              :disabled="!connected || !text.trim() || !can('chat')"
-              aria-label="发送"
+              v-if="session && !member.accountId"
+              class="invite-link"
+              @click="bindCurrent().catch(fail)"
             >
-              发送<Send />
+              绑定当前房间身份
             </button>
-          </form>
+            <button class="invite-link" @click="copyNotice='';manualCopy='';panel='invite'"><LinkIcon/>邀请朋友</button>
+            <button
+              v-if="info?.self.role === 'owner'"
+              class="invite-link"
+              aria-haspopup="dialog"
+              @click="showPermissions('')"
+            >
+              房间管理
+            </button>
+
+          </div>
           <div id="room-call-tools" class="watch-call-tools" aria-label="房间通话" role="group"></div>
         </div>
         <div v-show="connected" id="room-call-status" class="call-notices">
@@ -1429,107 +1488,71 @@ onBeforeUnmount(() => {
         <p v-if="qualityNote" role="status">{{ qualityNote }}</p>
         <small v-if="status" class="notice" role="status">{{ status }}</small>
       </section>
-      <component :is="panel==='members'||panel==='sources'?DialogPanel:'aside'" class="library"
-        :title="panel==='members'?'在线成员':panel==='sources'?'房间片源':undefined" @close="panel=null">
-        <section v-if="panel!=='sources'" class="members" aria-label="在线成员">
-          <div class="list-heading">
-            <h3>在线成员</h3>
-            <span>到同步服务器的延迟</span>
-          </div>
-          <ul>
-            <li v-for="person in members" :key="person.id">
-              <div class="member-summary">
-                <div>
-                  <strong>{{ person.name }}</strong>
-                  <small
-                    >{{ person.role === "owner" ? "房主" : "成员"
-                    }}{{ info?.self.id === person.id ? " · 我" : "" }}</small
-                  >
-                </div>
-                <span>{{ memberProgress(person) }}</span>
-              </div>
-              <div class="member-side">
-                <b>{{ person.rtt == null ? "待测量" : person.rtt + " ms" }}</b>
-                <button
-                  v-if="info?.self.role === 'owner' && person.role === 'member'"
-                  aria-haspopup="dialog"
-                  @click="panel=null;showPermissions(person.id)"
-                >
-                  设置权限
-                </button>
-              </div>
-            </li>
-          </ul>
-        </section>
-        <template v-if="panel!=='members'">
-        <div class="library-head" v-if="panel!=='sources'">
-          <h2>房间片源</h2>
+      <RoomAudience v-model="text" :members="members" :portraits="portraits" :messages="messageHistory"
+        :owner="info?.self.role === 'owner'" :connected="connected" :allowed="can('chat')"
+        @permissions="showPermissions" @send="chat">
+        <template #progress="{ person }"><small v-if="state.asset">{{ memberProgress(person) }}</small></template>
+      </RoomAudience>
+    </div>
+    <section ref="sourceShelf" class="source-shelf" tabindex="-1" aria-label="房间片源">
+      <header class="shelf-heading"><div class="shelf-title"><Film /><h2>房间片源</h2><small>{{ assets.length }} 部</small></div>
+        <div class="source-upload">
+          <label v-if="can('upload')" class="prepare-low">
+            <input type="checkbox" v-model="prepareLow" :disabled="busy" />
+            上传后提前生成 360p 省流版
+          </label>
+          <label class="pick" :class="{ busy }"
+            ><input
+              type="file"
+              accept="video/*,.mkv"
+              :disabled="busy || !can('upload')"
+              @change="select"
+            />
+            <span class="upload-symbol"><UploadIcon /></span
+            ><span>{{
+              !can("upload")
+                ? "上传需房主授权"
+                : busy
+                  ? "正在处理上传"
+                  : "上传本地视频"
+            }}</span>
+          </label>
+          <button class="invite-link" aria-label="刷新列表" title="刷新列表" @click="refresh().catch(fail)"><RefreshCw /></button>
         </div>
-        <label v-if="can('upload')" class="prepare-low">
-          <input type="checkbox" v-model="prepareLow" :disabled="busy" />
-          上传后提前生成 360p 省流版
-        </label>
-        <label class="pick" :class="{ busy }"
-          ><input
-            type="file"
-            accept="video/*,.mkv"
-            :disabled="busy || !can('upload')"
-            @change="select"
-          />
-          <span class="upload-symbol"><UploadIcon /></span
-          ><span>{{
-            !can("upload")
-              ? "上传需房主授权"
-              : busy
-                ? "正在处理上传"
-                : "上传本地视频"
-          }}</span>
-        </label>
-        <div
-          v-if="transfer"
-          class="transfer"
-          :class="{ failed: transfer.phase === '上传失败' }"
-        >
-          <div class="progress-head">
-            <strong role="status">{{ transfer.phase }}</strong
-            ><b>{{ percent }}%</b>
-          </div>
-          <progress
-            aria-label="视频上传进度"
-            :value="transfer.sent"
-            :max="transfer.size || 1"
-          ></progress>
-          <div class="transfer-name" :title="transfer.name">
-            {{ transfer.name }}
-          </div>
-          <small
-            >{{ sizeLabel(transfer.sent) }} /
-            {{ sizeLabel(transfer.size) }}
-            <span
-              v-if="transfer.bytesPerSecond && transfer.phase === '正在上传'"
-            >
-              · 平均 {{ sizeLabel(transfer.bytesPerSecond) }}/s
-            </span></small
+      </header>
+      <div
+        v-if="transfer"
+        class="transfer"
+        :class="{ failed: transfer.phase === '上传失败' }"
+      >
+        <div class="progress-head">
+          <strong role="status">{{ transfer.phase }}</strong
+          ><b>{{ percent }}%</b>
+        </div>
+        <progress
+          aria-label="视频上传进度"
+          :value="transfer.sent"
+          :max="transfer.size || 1"
+        ></progress>
+        <div class="transfer-name" :title="transfer.name">
+          {{ transfer.name }}
+        </div>
+        <small
+          >{{ sizeLabel(transfer.sent) }} /
+          {{ sizeLabel(transfer.size) }}
+          <span
+            v-if="transfer.bytesPerSecond && transfer.phase === '正在上传'"
           >
-          <button v-if="transfer.phase === '正在上传'" class="invite-link" @click="pauseUpload">暂停上传</button>
-          <button v-if="transfer.phase === '已暂停' || transfer.phase === '上传失败'" class="invite-link" :disabled="busy || !can('upload')" @click="runUpload()">继续上传</button>
-          <small v-if="transfer.phase === '已暂停'">继续时会复用已完成的分片。</small>
-          <p v-if="transfer.error" role="alert">{{ transfer.error }}</p>
-        </div>
-        <div class="list-heading">
-          <h3>播放列表</h3>
-          <div class="playlist-tools">
-            <span>{{ assets.length }} 部</span>
-            <button
-              aria-label="刷新列表"
-              title="刷新列表"
-              @click="refresh().catch(fail)"
-            >
-              <RefreshCw />
-            </button>
-          </div>
-        </div>
-        <p v-if="!assets.length" class="empty-list"><FolderOpen />暂无片源</p>
+            · 平均 {{ sizeLabel(transfer.bytesPerSecond) }}/s
+          </span></small
+        >
+        <button v-if="transfer.phase === '正在上传'" class="invite-link" @click="pauseUpload">暂停上传</button>
+        <button v-if="transfer.phase === '已暂停' || transfer.phase === '上传失败'" class="invite-link" :disabled="busy || !can('upload')" @click="runUpload()">继续上传</button>
+        <small v-if="transfer.phase === '已暂停'">继续时会复用已完成的分片。</small>
+        <p v-if="transfer.error" role="alert">{{ transfer.error }}</p>
+      </div>
+      <p v-if="!assets.length" class="empty-list"><FolderOpen />暂无片源</p>
+      <div v-else class="source-strip">
         <div
           v-for="a in assets"
           :key="a.id"
@@ -1541,7 +1564,7 @@ onBeforeUnmount(() => {
             :disabled="!connected || !can('select')"
             :aria-pressed="state.asset === a.id"
             :aria-label="a.name"
-            @click="control({ asset: a.id, position: 0, playing: false });panel=null"
+            @click="control({ asset: a.id, position: 0, playing: false })"
           >
             <span class="asset-icon"><Film /></span
             ><span class="asset-info"
@@ -1562,9 +1585,11 @@ onBeforeUnmount(() => {
             >{{ transcodeLabels[a.transcode] }} {{ a.detail }}</small
           >
         </div>
-        </template>
-      </component>
-    </div>
+      </div>
+    </section>
+    <section class="recommend-shelf" aria-label="房间推荐">
+      <div class="shelf-title"><Radio /><h2>房间推荐</h2></div><p>暂无推荐房间</p>
+    </section>
   </article>
   </div>
   <Lobby v-else @enter="enter" />

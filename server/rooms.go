@@ -80,13 +80,14 @@ func (a *app) preview(w http.ResponseWriter, r *http.Request, _ identity) error 
 	return respond(w, card)
 }
 func (a *app) roomInfo(w http.ResponseWriter, r *http.Request, u identity) error {
-	var title string
+	var title, ownerName string
 	var listed bool
-	if e := a.db.QueryRow(r.Context(), "select title,listed from rooms where id=$1", u.room).Scan(&title, &listed); e != nil {
+	if e := a.db.QueryRow(r.Context(), `select r.title,r.listed,coalesce(m.nickname,'')
+		from rooms r left join members m on m.token=r.owner_token where r.id=$1`, u.room).Scan(&title, &listed, &ownerName); e != nil {
 		return e
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	return respond(w, map[string]any{"self": u.access, "title": title, "listed": listed})
+	return respond(w, map[string]any{"self": u.access, "title": title, "listed": listed, "ownerName": ownerName})
 }
 func (a *app) settings(w http.ResponseWriter, r *http.Request, u identity) error {
 	if u.Role != "owner" {

@@ -12,12 +12,25 @@ export const labels = {
   rate: "调整倍速",
 };
 export type Ability = keyof typeof labels;
+export type RoomMessage = { id: string; name: string; text: string; at?: number };
 export type Access = {
   id: string;
   role: "owner" | "legacy" | "member";
   permissions: Partial<Record<Ability, boolean>>;
 };
-export type RoomInfo = { title: string; listed: boolean; self: Access };
+export type Participant = Access & {
+  name: string;
+  rtt: number | null;
+  playback?: {
+    version?: number;
+    at?: number;
+    rate?: number;
+    asset: string;
+    position: number;
+    phase: "playing" | "paused" | "buffering";
+  };
+};
+export type RoomInfo = { title: string; listed: boolean; self: Access; ownerName?: string };
 export type Saved = { member: Member; title: string; role: Access["role"] };
 function prefix() {
   return "yueying-room:" + endpoint + ":";

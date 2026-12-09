@@ -41,6 +41,8 @@ type participant struct {
 }
 
 type peer struct {
+	avatar      string
+	roomDetails bool
 	media       *mediaSession
 	ws          *websocket.Conn
 	out         chan any
@@ -127,6 +129,7 @@ func (a *app) live(w http.ResponseWriter, r *http.Request) {
 		Voice       bool
 		Presence    bool
 		BufferSync  bool
+		RoomDetails bool
 	}
 	if ws.ReadJSON(&auth) != nil {
 		return
@@ -158,9 +161,28 @@ func (a *app) live(w http.ResponseWriter, r *http.Request) {
 	if e == nil {
 		p.member.access = u.access
 		p.member.Name = u.name
-		e = a.db.QueryRow(c, "select state from rooms where id=$1", room).Scan(&lr.state)
+		p.roomDetails = auth.RoomDetails
+		var history json.RawMessage
+		e = a.db.QueryRow(c, `select r.state, case when $2 then r.chat_history else '[]'::jsonb end, coalesce(a.avatar_url,'')
+			from rooms r join members m on m.room=r.id left join accounts a on a.id=m.account_id
+			where r.id=$1 and m.token=$3`, room, p.roomDetails, u.token).Scan(&lr.state, &history, &p.avatar)
+		if e == nil && p.roomDetails {
+			p.send(map[string]any{"type": "chatHistory", "messages": history})
+			portraits := map[string]string{}
+			for other := range lr.clients {
+				if other.avatar != "" {
+					portraits[other.member.ID] = other.avatar
+				}
+			}
+			p.send(map[string]any{"type": "portraits", "avatars": portraits})
+		}
 	}
 	if e == nil {
+		for other := range lr.clients {
+			if other != p && other.roomDetails {
+				other.send(map[string]any{"type": "portraits", "avatars": map[string]string{p.member.ID: p.avatar}})
+			}
+		}
 		p.send(map[string]any{"type": "state", "state": lr.state, "now": time.Now().UnixMilli()})
 		if p.subscribed {
 			p.send(map[string]any{"type": "access", "self": u.access})
@@ -291,7 +313,15 @@ func (a *app) live(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 			if len([]rune(m.Text)) > 0 && len([]rune(m.Text)) <= 200 {
-				lr.broadcast(map[string]string{"type": "chat", "name": u.name, "text": m.Text})
+				message := map[string]any{"type": "chat", "id": token(), "name": u.name, "text": m.Text, "at": time.Now().UnixMilli()}
+				_, err := a.db.Exec(c, `update rooms set chat_history =
+					(case when jsonb_array_length(chat_history) >= 100 then chat_history - 0 else chat_history end)
+					|| jsonb_build_array($2::jsonb) where id=$1`, room, message)
+				if err != nil {
+					p.send(map[string]string{"type": "error", "message": "弹幕发送失败，请重试"})
+					break
+				}
+				lr.broadcast(message)
 			}
 		case "control":
 			if p.member.Role != "owner" && p.member.Role != "legacy" {
