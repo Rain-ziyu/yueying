@@ -44,7 +44,10 @@ type participant struct {
 	Playback *playbackSample `json:"playback"`
 	Name     string          `json:"name"`
 	RTT      *int            `json:"rtt"`
-	asOf     time.Time
+	// Media is the LiveKit identity this member publishes from, so clients can
+	// match active speakers to roster rows.
+	Media string `json:"media,omitempty"`
+	asOf  time.Time
 }
 
 type peer struct {
@@ -113,12 +116,19 @@ func (lr *liveRoom) roster() []participant {
 		}
 		members[m.ID] = m
 	}
+	identities := map[string]string{}
+	for p := range lr.clients {
+		if p.media != nil {
+			identities[p.member.ID] = p.media.id
+		}
+	}
 	list := make([]participant, 0, len(members))
 	for _, m := range members {
 		m.Devices = nil
 		if d, ok := devices[m.ID]; ok {
 			m.Devices = &d
 		}
+		m.Media = identities[m.ID]
 		list = append(list, m)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })

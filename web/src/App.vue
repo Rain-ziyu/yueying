@@ -178,6 +178,10 @@ let socket: WebSocket | undefined,
   seq = 0,
   request = 0;
 const members = ref<Participant[]>([]);
+const speakerNames = ref<string[]>([]);
+const speakingIds = computed(() =>
+  members.value.filter((person) => speakerNames.value.includes(person.name)).map((person) => person.id),
+);
 const localDevices = computed(() => voiceAvailable.value
   ? { mic: mic.value, camera: false, speaker: speaker.value && !needsGesture.value }
   : rtcDevices.value);
@@ -189,7 +193,11 @@ const hostName = computed(() => host.value?.name || info.value?.ownerName ||
   (info.value?.self.role === "owner" ? member.value?.name : "") || "房主");
 const hostStatus = computed(() => {
   if (!connected.value) return "连接中…";
-  if (host.value) return state.value.asset ? memberProgress(host.value) : "在线 · 等待放映";
+  if (host.value) {
+    const issue = memberState(host.value);
+    if (issue) return issue.text;
+    return state.value.asset ? "在线 · 正在观看" : "在线 · 等待放映";
+  }
   if (info.value?.self.role === "legacy") return "共同管理";
   return info.value?.self.role === "owner" ? "在线" : "房主未在线";
 });
@@ -210,40 +218,18 @@ const displayClock = ref(0);
 const pendingNames = ref<string[]>([]);
 let readyVersion = -1;
 const bufferedTrack = ref("");
-function memberProgress(person: Participant) {
+// 成员状态只说人话：正常时不显示，出问题时一句话
+function memberState(person: Participant): { text: string; tone: "" | "attention" } | null {
+  if (!state.value.asset) return null;
   const own = person.id === info.value?.self.id;
+  if (own && state.value.playing && !waiting.value) return null;
   const sample = own ? samplePlayback() : person.playback;
-  if (!sample || sample.asset !== state.value.asset) return "等待进度";
-  if (
-    !own &&
-    sample.version !== undefined &&
-    sample.version !== state.value.version
-  )
-    return "等待新进度";
-  const age = sample.at
-    ? Math.max(0, (displayClock.value - sample.at) / 1000)
-    : 0;
-  if (!own && age > 12) return "进度待更新";
-  const phase =
-    sample.phase === "playing"
-      ? "播放中"
-      : sample.phase === "buffering"
-        ? "缓冲中"
-        : "暂停";
-  const estimate =
-    sample.phase === "playing" && sample.at
-      ? Math.min(age, 3) * (sample.rate || 1)
-      : 0;
-  return (
-    timeLabel(
-      own
-        ? position.value
-        : Math.min(duration.value || Infinity, sample.position + estimate),
-    ) +
-    " · " +
-    phase +
-    (own ? "" : estimate ? " · 估算" : " · 上报")
-  );
+  if (!sample || sample.asset !== state.value.asset) return null;
+  if (!own && sample.version !== undefined && sample.version !== state.value.version)
+    return { text: "还没跟上进度，同步中…", tone: "attention" };
+  if (sample.phase === "buffering" || (own && waiting.value))
+    return { text: "网络不稳，缓冲中…", tone: "attention" };
+  return null;
 }
 const pendingToggle = ref<boolean | null>(null);
 const slowCommand = ref(false);
@@ -1212,6 +1198,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
   </header>
+  <div id="room-camera-tracks" class="call-dock"></div>
 
   <article class="room shell">
     <DialogPanel v-if="panel==='invite'" title="邀请朋友" @close="panel=null">
@@ -1255,7 +1242,6 @@ onBeforeUnmount(() => {
           </div>
           <h1>{{ info?.title || "观影房间" }}</h1>
         </header>
-        <div id="room-camera-tracks"></div>
         <div
           ref="stage"
           class="player"
@@ -1505,6 +1491,7 @@ onBeforeUnmount(() => {
           :camera-allowed="can('camera')"
           @ready="mediaReady"
           @devices="rtcDevices = $event"
+          @speakers="speakerNames = $event"
         >
           <template v-if="voiceAvailable" #audio>
             <CallToggle kind="mic" :active="mic" :pending="pending"
@@ -1519,9 +1506,9 @@ onBeforeUnmount(() => {
       </section>
       <RoomAudience v-model="text" :members="members" :portraits="portraits" :messages="messageHistory"
         :owner="info?.self.role === 'owner'" :connected="connected" :allowed="can('chat')"
-        @permissions="showPermissions" @send="chat">
-        <template #progress="{ person }"><small v-if="state.asset">{{ memberProgress(person) }}</small></template>
-      </RoomAudience>
+        :self-id="info?.self.id || ''" :speaking="speakingIds" :voice="voiceAvailable"
+        :playing="!!state.asset" :status="memberState"
+        @permissions="showPermissions" @send="chat" />
     </div>
     <section ref="sourceShelf" class="source-shelf" tabindex="-1" aria-label="房间片源">
       <header class="shelf-heading"><div class="shelf-title"><Film /><h2>房间片源</h2><small>{{ assets.length }} 部</small></div>
