@@ -1,5 +1,5 @@
 .lobby-view {
-  --hero-height: clamp(474px, 42vw, 660px);
+  --hero-height: clamp(330px, 29vw, 430px);
 }
 .lobby-scene {
   position: absolute;
@@ -159,11 +159,14 @@ select {
 .top nav {
   gap: 8px;
 }
+.top nav button {
+  color: var(--sub);
+}
+/* 选中态不再使用彩色下划线/高亮，只用字重与正文色区分 */
 .top nav button[aria-current="page"] {
   font-weight: 700;
-  text-decoration: underline;
-  text-underline-offset: 8px;
-  text-decoration-color: var(--accent);
+  color: var(--ink);
+  text-decoration: none;
 }
 .top-end {
   margin-left: auto;
@@ -214,14 +217,14 @@ select {
   align-items: center;
 }
 .hero-copy {
-  width: min(100%, 410px);
-  padding: 0 0 20px clamp(0px, 1.2vw, 22px);
+  width: min(100%, 400px);
+  padding: 0 0 6px clamp(0px, 1.2vw, 22px);
 }
 .hero h1 {
-  font-size: clamp(48px, 4.7vw, 76px);
-  line-height: 1.1;
-  letter-spacing: -0.06em;
-  margin-bottom: 26px;
+  font-size: clamp(40px, 4vw, 60px);
+  line-height: 1.08;
+  letter-spacing: -0.055em;
+  margin-bottom: 18px;
 }
 .letter h1,
 .letter h2 {
@@ -244,8 +247,8 @@ select {
   display: block;
 }
 .hero input.code-input {
-  margin: 7px 0 4px;
-  padding: 12px 16px;
+  margin: 6px 0 3px;
+  padding: 10px 15px;
   background: color-mix(in srgb, var(--surface) 90%, transparent);
   font:
     600 clamp(16px, 1.5vw, 23px) / 1.4 "IBM Plex Mono",
@@ -254,7 +257,7 @@ select {
 }
 .hero .actions,
 .pass + .actions {
-  margin-top: 16px;
+  margin-top: 12px;
 }
 .hero .actions button {
   width: auto;
@@ -404,13 +407,14 @@ select {
     color: var(--sub);
   }
   .top nav button[aria-current="page"] {
-    color: var(--accent);
+    color: var(--ink);
     text-decoration: none;
-    box-shadow: inset 0 -2px var(--accent);
+    box-shadow: none;
   }
   .lobby-view {
     --hero-height: clamp(162px, 43vw, 240px);
   }
+  .lobby-scene { height: var(--hero-height); }
   .lobby-scene {
     /* Its static position follows the navigation, including enlarged text. */
     top: auto;
@@ -566,4 +570,70 @@ select {
   .card:enabled:hover {
     border-color: var(--accent);
   }
+}
+
+/* 公开房间：左侧封面，房主信息放到后半段，箭头收尾 */
+.card.room-card {
+  gap: 14px;
+  padding: 10px 16px 10px 10px;
+}
+.room-card .thumb {
+  width: 104px;
+  height: 68px;
+  border-radius: 10px;
+  background-position: var(--cover-x, 76%) center;
+}
+.card-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.card-main strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card-host {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin-left: auto;
+  padding-left: 14px;
+  border-left: 1px solid var(--line);
+  min-width: 0;
+  max-width: 46%;
+}
+.card-host .avatar {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  font-size: 14px;
+}
+.card-host > span {
+  display: grid;
+  min-width: 0;
+}
+.card-host small {
+  font-size: 11px;
+  line-height: 1.2;
+}
+.card-host strong {
+  display: block;
+  max-width: 10em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.room-card b {
+  margin-left: 6px;
+}
+@media (max-width: 620px) {
+  .card.room-card { gap: 10px; padding: 8px 12px 8px 8px; }
+  .room-card .thumb { width: 72px; height: 52px; }
+  .card-host { max-width: 42%; padding-left: 10px; gap: 6px; }
+  .card-host .avatar { width: 26px; height: 26px; min-height: 26px; font-size: 12px; }
 }

@@ -2,6 +2,41 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 
+// Screenshot bytes differ by ±1 due to rasterisation, so compare with a
+// tolerance instead of byte equality: <=2 means "the same backdrop".
+async function pixelDelta(page, a, b) {
+  return page.evaluate(async ([x, y]) => {
+    const load = (b64) => new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = reject;
+      img.src = "data:image/png;base64," + b64;
+    });
+    const [ia, ib] = await Promise.all([load(x), load(y)]);
+    if (ia.width !== ib.width || ia.height !== ib.height) return { same: false, max: 255 };
+    const canvas = document.createElement("canvas");
+    canvas.width = ia.width;
+    canvas.height = ia.height;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(ia, 0, 0);
+    const da = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(ib, 0, 0);
+    const db = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let max = 0;
+    for (let i = 0; i < da.length; i += 4) {
+      for (let k = 0; k < 3; k++) max = Math.max(max, Math.abs(da[i + k] - db[i + k]));
+      if (max > 8) break;
+    }
+    return { same: true, max };
+  }, [a.toString("base64"), b.toString("base64")]);
+}
+const sameBackdrop = async (page, a, b) => {
+  const r = await pixelDelta(page, a, b);
+  return r.same && r.max <= 2;
+};
+const backdropChanged = async (page, a, b) => (await pixelDelta(page, a, b)).max > 8;
+
 const browser = await chromium.launch(
   process.env.CHROME_BIN
     ? { executablePath: process.env.CHROME_BIN }
@@ -160,11 +195,11 @@ try {
       await toggle.click();
       const home = await capture();
       if (previous)
-        assert.ok(!home.equals(previous), "day and night artwork differ");
+        assert.ok(await backdropChanged(page, home, previous), "day and night artwork differ");
       previous = home;
       await tab("我的房间").click();
       assert.ok(
-        home.equals(await capture()),
+        await sameBackdrop(page, home, await capture()),
         "my rooms shifted the backdrop at " + width,
       );
       const count = await page.evaluate(() => pendingLists.length);
@@ -183,7 +218,7 @@ try {
       );
       await page.locator(".shelf .card").nth(59).waitFor();
       assert.ok(
-        home.equals(await capture()),
+        await sameBackdrop(page, home, await capture()),
         "public rooms shifted the backdrop at " + width,
       );
     }

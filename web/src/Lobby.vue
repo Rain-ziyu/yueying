@@ -90,6 +90,12 @@ async function moveWithKey(event: KeyboardEvent, index: number) {
   await nextTick();
   handle.focus({ preventScroll: true });
 }
+// 公开房间没有独立封面，沿用大厅画作；按邀请码错开取景，避免每张一模一样
+function coverPos(invite: string) {
+  let n = 0;
+  for (const c of invite) n = (n * 31 + c.codePointAt(0)!) % 360;
+  return 22 + (n % 60) + "%";
+}
 function lightCard(event: PointerEvent) {
   if (event.pointerType === "touch") return;
   const card = (event.target as HTMLElement).closest<HTMLElement>(".card");
@@ -597,17 +603,24 @@ onMounted(() => {
         </p>
         <div v-else class="cards">
           <button
-            class="card"
+            class="card room-card"
             v-for="r in mode === 'home' ? rooms.slice(0, 4) : rooms"
             :key="r.invite"
             :disabled="busy"
+            :style="{ '--cover-x': coverPos(r.invite) }"
             @click="lookup(r.invite)"
           >
-            <i class="avatar">{{ (r.creator || "映").slice(0, 1) }}</i
-            ><span
-              ><strong>{{ r.title }}</strong
-              ><small v-if="r.creator">创建人 · {{ r.creator }}</small></span
-            ><b>→</b>
+            <i class="thumb" aria-hidden="true"></i>
+            <span class="card-main"><strong>{{ r.title }}</strong></span>
+            <span v-if="r.creator" class="card-host"
+              ><i class="avatar" aria-hidden="true">{{
+                (r.creator || "映").slice(0, 1)
+              }}</i
+              ><span
+                ><small>房主</small><strong>{{ r.creator }}</strong></span
+              ></span
+            >
+            <b aria-hidden="true">→</b>
           </button>
         </div>
         <button
