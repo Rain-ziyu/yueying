@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch, onMounted } from "vue";
 import { SlidersHorizontal, Users, X } from "@lucide/vue";
-import { api, type Member } from "./api";
+import { api, endpoint, type Member } from "./api";
 import { labels, type Ability, type Access, type RoomInfo } from "./rooms";
 const props = defineProps<{
   cameraAvailable: boolean;
@@ -18,6 +18,78 @@ const title = ref(props.info.title),
   listed = ref(props.info.listed),
   notice = ref(""),
   busy = ref(false);
+// 封面：浏览器压到 16:9 的 JPEG，服务端只存 400 KB 以内
+const cover = ref(props.info.cover || ""),
+  coverBusy = ref(false),
+  coverError = ref("");
+const coverUrl = () =>
+  `${endpoint}/api/v1/rooms/${props.member.invite}/cover?v=${cover.value}`;
+watch(
+  () => props.info.cover,
+  (value) => { if (!coverBusy.value) cover.value = value || ""; },
+);
+function readImage(file: File) {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    image.onload = () => { URL.revokeObjectURL(url); resolve(image); };
+    image.onerror = () => { URL.revokeObjectURL(url); reject(new Error("无法读取这张图片")); };
+    image.src = url;
+  });
+}
+async function encodeCover(file: File) {
+  const image = await readImage(file);
+  const canvas = document.createElement("canvas");
+  canvas.width = 1280;
+  canvas.height = 720;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("浏览器不支持图片处理");
+  const scale = Math.max(1280 / image.width, 720 / image.height);
+  const width = image.width * scale, height = image.height * scale;
+  ctx.drawImage(image, (1280 - width) / 2, (720 - height) / 2, width, height);
+  for (const quality of [0.82, 0.72, 0.6, 0.5]) {
+    const data = canvas.toDataURL("image/jpeg", quality);
+    if (data.length * 0.75 <= 380 * 1024) return data;
+  }
+  throw new Error("图片太大，请换一张更简单的图片");
+}
+async function pickCover(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  coverError.value = "";
+  if (!file.type.startsWith("image/")) {
+    coverError.value = "请选择图片文件";
+    return;
+  }
+  coverBusy.value = true;
+  try {
+    const data = await encodeCover(file);
+    const hash = await api<string>("room/cover", props.member, { data });
+    cover.value = hash || "";
+    notice.value = "封面已更新";
+    emit("update");
+  } catch (e) {
+    coverError.value = e instanceof Error ? e.message : String(e);
+  } finally {
+    coverBusy.value = false;
+  }
+}
+async function clearCover() {
+  coverBusy.value = true;
+  coverError.value = "";
+  try {
+    await api("room/cover", props.member, { data: "" });
+    cover.value = "";
+    notice.value = "封面已移除";
+    emit("update");
+  } catch (e) {
+    coverError.value = e instanceof Error ? e.message : String(e);
+  } finally {
+    coverBusy.value = false;
+  }
+}
 type Person = Access & { name: string };
 const list = ref<Person[]>([]),
   selected = ref(props.focus);
@@ -113,6 +185,41 @@ async function change(p: Person, action: Ability) {
         <label class="room-title-field"
           >房间名称<input v-model="title" required maxlength="60"
         /></label>
+        <div class="cover-field">
+          <span class="cover-label">房间封面</span>
+          <div class="cover-row">
+            <span class="cover-preview" :class="{ empty: !cover }">
+              <img v-if="cover" :src="coverUrl()" alt="当前封面" />
+              <template v-else>未设置</template>
+            </span>
+            <div class="cover-actions">
+              <label class="cover-pick"
+                >{{ cover ? "更换图片" : "选择图片"
+                }}<input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  :disabled="coverBusy"
+                  @change="pickCover"
+              /></label>
+              <button
+                v-if="cover"
+                type="button"
+                class="invite-link"
+                :disabled="coverBusy"
+                @click="clearCover"
+              >
+                移除封面
+              </button>
+              <small v-if="coverBusy" role="status">正在处理封面…</small>
+              <small v-if="coverError" class="management-error" role="alert">{{
+                coverError
+              }}</small>
+            </div>
+          </div>
+          <small class="cover-hint"
+            >显示在大厅的房间卡片上，会自动裁成 16:9；未设置时使用默认画作。</small
+          >
+        </div>
         <div class="settings-actions">
           <label class="listing-switch"
             ><input type="checkbox" v-model="listed" />在公开大厅展示</label

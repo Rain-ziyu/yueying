@@ -330,3 +330,27 @@ body:has(.player.wide) { overflow: hidden; }
   .trail { position: absolute; top: 48px; right: calc(50% - 36px); }
   .eq { height: 10px; }
 }
+
+/* 房间管理：封面设置 */
+.cover-field { display: grid; gap: 8px; margin-top: 14px; }
+.cover-label { font-weight: 600; font-size: 14px; }
+.cover-row { display: flex; align-items: center; gap: 14px; }
+.cover-preview {
+  display: grid; place-items: center; flex: none;
+  width: 132px; aspect-ratio: 16 / 9; overflow: hidden;
+  border: 1px dashed color-mix(in srgb, var(--line) 85%, transparent);
+  border-radius: 9px; background: var(--paper);
+  color: var(--muted); font-size: 12px;
+}
+.cover-preview img { width: 100%; height: 100%; object-fit: cover; }
+.cover-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.cover-actions .management-error { color: #b4544a; }
+.cover-pick {
+  position: relative; overflow: hidden; display: inline-flex; align-items: center;
+  min-height: 36px; padding: 6px 12px; border-radius: 8px;
+  border: 1px solid var(--accent); background: var(--soft); color: var(--accent);
+  font-size: 13px; font-weight: 650; cursor: pointer;
+}
+.cover-pick input[type="file"] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.cover-pick:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cover-hint { color: var(--muted); font-size: 12px; }

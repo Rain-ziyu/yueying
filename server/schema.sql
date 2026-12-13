@@ -67,3 +67,7 @@ CREATE TABLE IF NOT EXISTS media_deletions (
 ALTER TABLE assets ADD COLUMN IF NOT EXISTS low_status text NOT NULL DEFAULT '';
 ALTER TABLE assets ADD COLUMN IF NOT EXISTS low_id text REFERENCES assets(id);
 CREATE INDEX IF NOT EXISTS assets_low_pending ON assets(id) WHERE low_status IN ('queued','processing');
+
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS cover bytea;
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS cover_type text NOT NULL DEFAULT '';
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS cover_hash text NOT NULL DEFAULT '';

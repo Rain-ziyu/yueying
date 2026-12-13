@@ -32,7 +32,14 @@ export type Participant = Access & {
     phase: "playing" | "paused" | "buffering";
   };
 };
-export type RoomInfo = { title: string; listed: boolean; self: Access; ownerName?: string };
+export type RoomInfo = {
+  title: string;
+  listed: boolean;
+  self: Access;
+  ownerName?: string;
+  /** Content hash of the room cover; fetch the image from rooms/{invite}/cover?v=hash. */
+  cover?: string;
+};
 export type Saved = { member: Member; title: string; role: Access["role"] };
 function prefix() {
   return "yueying-room:" + endpoint + ":";

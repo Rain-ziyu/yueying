@@ -70,6 +70,9 @@ func (a *app) wrap(auth bool, h handler) http.HandlerFunc {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/account/me" {
 			limit = 128 << 10 // JSON containing a browser-resized avatar.
 		}
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/room/cover" {
+			limit = 560 << 10 // JSON containing a browser-resized room cover.
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		var u identity
 		var e error
@@ -141,9 +144,11 @@ func (a *app) routes() http.Handler {
 	r.Post("/api/v1/account/oauth/start", a.wrap(false, a.socialStart))
 	r.Post("/api/v1/account/oauth/finish", a.wrap(false, a.socialFinish))
 	r.Get("/api/v1/rooms/{invite}", a.wrap(false, a.preview))
+	r.Get("/api/v1/rooms/{invite}/cover", a.wrap(false, a.roomCover))
 	r.Get("/api/v1/rooms", a.wrap(false, a.directory))
 	r.Get("/api/v1/room", a.wrap(true, a.roomInfo))
 	r.Post("/api/v1/room/settings", a.wrap(true, a.settings))
+	r.Post("/api/v1/room/cover", a.wrap(true, a.setRoomCover))
 	r.Get("/api/v1/room/members", a.wrap(true, a.roomMembers))
 	r.Post("/api/v1/room/permission", a.wrap(true, a.permission))
 	r.Post("/api/v1/rooms", a.wrap(false, a.join))

@@ -23,7 +23,7 @@ import { useAppearance } from "./appearance";
 import ThemeToggle from "./ThemeToggle.vue";
 const emit = defineEmits<{ enter: [member: Member] }>();
 
-type Card = { invite: string; title: string; creator: string };
+type Card = { invite: string; title: string; creator: string; cover?: string };
 type Recent = {
   invite: string;
   title: string;
@@ -90,7 +90,9 @@ async function moveWithKey(event: KeyboardEvent, index: number) {
   await nextTick();
   handle.focus({ preventScroll: true });
 }
-// 公开房间没有独立封面，沿用大厅画作；按邀请码错开取景，避免每张一模一样
+const coverSrc = (r: Card) =>
+  `${endpoint}/api/v1/rooms/${r.invite}/cover?v=${r.cover}`;
+// 没有上传封面时沿用大厅画作；按邀请码错开取景，避免每张一模一样
 function coverPos(invite: string) {
   let n = 0;
   for (const c of invite) n = (n * 31 + c.codePointAt(0)!) % 360;
@@ -610,7 +612,14 @@ onMounted(() => {
             :style="{ '--cover-x': coverPos(r.invite) }"
             @click="lookup(r.invite)"
           >
-            <i class="thumb" aria-hidden="true"></i>
+            <img
+              v-if="r.cover"
+              class="thumb"
+              :src="coverSrc(r)"
+              alt=""
+              loading="lazy"
+            />
+            <i v-else class="thumb" aria-hidden="true"></i>
             <span class="card-main"><strong>{{ r.title }}</strong></span>
             <span v-if="r.creator" class="card-host"
               ><i class="avatar" aria-hidden="true">{{

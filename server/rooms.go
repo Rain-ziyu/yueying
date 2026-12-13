@@ -1,7 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/md5"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -32,6 +36,8 @@ func (a *app) identify(c context.Context, u *identity) error {
 type roomCard struct {
 	Title  string `json:"title"`
 	Invite string `json:"invite"`
+	// Cover is a content hash; clients fetch the image from /rooms/{invite}/cover?v=hash.
+	Cover string `json:"cover,omitempty"`
 }
 type directoryCard struct {
 	roomCard
@@ -41,7 +47,7 @@ type directoryCard struct {
 func (a *app) directory(w http.ResponseWriter, r *http.Request, _ identity) error {
 	params := r.URL.Query()
 	query := strings.TrimSpace(params.Get("q"))
-	rows, e := a.db.Query(r.Context(), `select r.title,r.invite,coalesce(m.nickname,'') from rooms r left join members m on m.token=r.owner_token
+	rows, e := a.db.Query(r.Context(), `select r.title,r.invite,coalesce(m.nickname,''),r.cover_hash from rooms r left join members m on m.token=r.owner_token
 		where listed and invite > $1 and
 		($2::text = '' or strpos(lower(title),lower($2)) > 0 or strpos(lower(invite),lower($2)) > 0)
 		order by invite limit 51`, params.Get("after"), query)
@@ -52,7 +58,7 @@ func (a *app) directory(w http.ResponseWriter, r *http.Request, _ identity) erro
 	rooms := []directoryCard{}
 	for rows.Next() {
 		var card directoryCard
-		if e = rows.Scan(&card.Title, &card.Invite, &card.Creator); e != nil {
+		if e = rows.Scan(&card.Title, &card.Invite, &card.Creator, &card.Cover); e != nil {
 			return e
 		}
 		rooms = append(rooms, card)
@@ -69,7 +75,7 @@ func (a *app) directory(w http.ResponseWriter, r *http.Request, _ identity) erro
 }
 func (a *app) preview(w http.ResponseWriter, r *http.Request, _ identity) error {
 	var card directoryCard
-	err := a.db.QueryRow(r.Context(), "select r.title,r.invite,coalesce(m.nickname,'') from rooms r left join members m on m.token=r.owner_token where r.invite=$1", strings.ToLower(chi.URLParam(r, "invite"))).Scan(&card.Title, &card.Invite, &card.Creator)
+	err := a.db.QueryRow(r.Context(), "select r.title,r.invite,coalesce(m.nickname,''),r.cover_hash from rooms r left join members m on m.token=r.owner_token where r.invite=$1", strings.ToLower(chi.URLParam(r, "invite"))).Scan(&card.Title, &card.Invite, &card.Creator, &card.Cover)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return fault{404, "没有找到这个房间，请核对房间码"}
 	}
@@ -80,14 +86,14 @@ func (a *app) preview(w http.ResponseWriter, r *http.Request, _ identity) error 
 	return respond(w, card)
 }
 func (a *app) roomInfo(w http.ResponseWriter, r *http.Request, u identity) error {
-	var title, ownerName string
+	var title, ownerName, cover string
 	var listed bool
-	if e := a.db.QueryRow(r.Context(), `select r.title,r.listed,coalesce(m.nickname,'')
-		from rooms r left join members m on m.token=r.owner_token where r.id=$1`, u.room).Scan(&title, &listed, &ownerName); e != nil {
+	if e := a.db.QueryRow(r.Context(), `select r.title,r.listed,coalesce(m.nickname,''),r.cover_hash
+		from rooms r left join members m on m.token=r.owner_token where r.id=$1`, u.room).Scan(&title, &listed, &ownerName, &cover); e != nil {
 		return e
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	return respond(w, map[string]any{"self": u.access, "title": title, "listed": listed, "ownerName": ownerName})
+	return respond(w, map[string]any{"self": u.access, "title": title, "listed": listed, "ownerName": ownerName, "cover": cover})
 }
 func (a *app) settings(w http.ResponseWriter, r *http.Request, u identity) error {
 	if u.Role != "owner" {
@@ -189,4 +195,94 @@ func (a *app) permission(w http.ResponseWriter, r *http.Request, u identity) err
 		lr.presence()
 	}
 	return respond(w, perms)
+}
+
+// A cover is a browser-resized image kept with the room, mirrored to clients as
+// a content hash so the public lobby can cache it without re-downloading.
+const maxCover = 400 << 10
+
+func roomCoverType(raw []byte) string {
+	switch {
+	case len(raw) > 3 && raw[0] == 0xff && raw[1] == 0xd8 && raw[2] == 0xff:
+		return "image/jpeg"
+	case len(raw) > 8 && bytes.Equal(raw[:8], []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a}):
+		return "image/png"
+	case len(raw) > 12 && bytes.Equal(raw[:4], []byte("RIFF")) && bytes.Equal(raw[8:12], []byte("WEBP")):
+		return "image/webp"
+	}
+	return ""
+}
+
+func (a *app) setRoomCover(w http.ResponseWriter, r *http.Request, u identity) error {
+	if u.Role != "owner" {
+		return forbidden()
+	}
+	var p struct{ Data string }
+	if e := body(r, &p); e != nil {
+		return e
+	}
+	data := strings.TrimSpace(p.Data)
+	if data == "" {
+		if _, e := a.db.Exec(r.Context(), "update rooms set cover=null,cover_type='',cover_hash='' where id=$1 and owner_token=$2", u.room, u.token); e != nil {
+			return e
+		}
+		a.announceSettings(u.room)
+		return respond(w, "")
+	}
+	header, payload, ok := strings.Cut(data, ",")
+	if !ok || !strings.HasPrefix(header, "data:image/") || !strings.HasSuffix(header, ";base64") {
+		return bad("请选择 JPG、PNG 或 WebP 图片")
+	}
+	raw, e := base64.StdEncoding.DecodeString(payload)
+	if e != nil || len(raw) == 0 {
+		return bad("图片读取失败，请换一张")
+	}
+	if len(raw) > maxCover {
+		return bad("封面请控制在 400 KB 以内")
+	}
+	mime := roomCoverType(raw)
+	if mime == "" {
+		return bad("请选择 JPG、PNG 或 WebP 图片")
+	}
+	sum := md5.Sum(raw)
+	hash := hex.EncodeToString(sum[:])[:12]
+	if _, e = a.db.Exec(r.Context(), "update rooms set cover=$1,cover_type=$2,cover_hash=$3 where id=$4 and owner_token=$5", raw, mime, hash, u.room, u.token); e != nil {
+		return e
+	}
+	a.announceSettings(u.room)
+	w.Header().Set("Cache-Control", "no-store")
+	return respond(w, hash)
+}
+
+func (a *app) roomCover(w http.ResponseWriter, r *http.Request, _ identity) error {
+	var raw []byte
+	var mime, hash string
+	e := a.db.QueryRow(r.Context(), "select cover,cover_type,cover_hash from rooms where invite=$1", strings.ToLower(chi.URLParam(r, "invite"))).Scan(&raw, &mime, &hash)
+	if errors.Is(e, pgx.ErrNoRows) || (e == nil && len(raw) == 0) {
+		http.NotFound(w, r)
+		return nil
+	}
+	if e != nil {
+		return e
+	}
+	etag := `"` + hash + `"`
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return nil
+	}
+	w.Header().Set("Content-Type", mime)
+	_, e = w.Write(raw)
+	return e
+}
+
+func (a *app) announceSettings(room string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if lr := a.rooms[room]; lr != nil {
+		lr.Lock()
+		lr.broadcast(map[string]string{"type": "settings"})
+		lr.Unlock()
+	}
 }
