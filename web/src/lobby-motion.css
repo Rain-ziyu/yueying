@@ -160,13 +160,22 @@ select {
   gap: 8px;
 }
 .top nav button {
+  padding: 6px 13px;
+  border-radius: 999px;
   color: var(--sub);
+  background: transparent;
+  text-decoration: none;
 }
-/* 选中态不再使用彩色下划线/高亮，只用字重与正文色区分 */
+.top nav button:enabled:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+/* 选中态：中性半透明胶囊，叠在画面上像一层薄玻璃，不引入彩色 */
 .top nav button[aria-current="page"] {
   font-weight: 700;
   color: var(--ink);
-  text-decoration: none;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 10%, transparent);
 }
 .top-end {
   margin-left: auto;
@@ -406,10 +415,16 @@ select {
     border-radius: 0;
     color: var(--sub);
   }
+  .top nav button {
+    padding: 5px 10px;
+    justify-self: center;
+    border-radius: 999px;
+  }
   .top nav button[aria-current="page"] {
     color: var(--ink);
     text-decoration: none;
-    box-shadow: none;
+    background: color-mix(in srgb, var(--ink) 8%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 10%, transparent);
   }
   .lobby-view {
     --hero-height: clamp(162px, 43vw, 240px);
