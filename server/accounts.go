@@ -302,13 +302,21 @@ func (a *app) guestCards(w http.ResponseWriter, r *http.Request, _ identity) err
 	for _, t := range in.Tokens {
 		keys = append(keys, hash(t))
 	}
-	rows, e := a.db.Query(r.Context(), "select r.title,r.invite from members m join rooms r on m.room=r.id where m.account_id is null and m.token=any($1)", keys)
+	rows, e := a.db.Query(r.Context(), "select r.title,r.invite,r.cover_hash from members m join rooms r on m.room=r.id where m.account_id is null and m.token=any($1)", keys)
 	if e != nil {
 		return e
 	}
 	defer rows.Close()
-	cards, e := pgx.CollectRows(rows, pgx.RowToStructByPos[roomCard])
-	if e != nil {
+	// Scan explicitly: positional row mapping breaks whenever roomCard gains a field.
+	cards := []roomCard{}
+	for rows.Next() {
+		var card roomCard
+		if e = rows.Scan(&card.Title, &card.Invite, &card.Cover); e != nil {
+			return e
+		}
+		cards = append(cards, card)
+	}
+	if e = rows.Err(); e != nil {
 		return e
 	}
 	return respond(w, cards)
