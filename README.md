@@ -18,7 +18,7 @@ $env:ALLOWED_ORIGINS='http://localhost:5173,https://your-site.vercel.app,https:/
 go run .
 ```
 
-默认端口 8080，可配置 PORT 和 LISTEN_HOST。Vercel 的项目根选 web，构建使用 npm run build，输出 dist。设置 VITE_API_URL 为实际 Go 服务的 HTTPS 根地址。开发时在 web 执行 npm ci 和 npm run dev。未指定构建期地址时，可在客户端大厅顶栏的「个人与连接设置」填写服务地址。WebSocket 自动从同一地址派生。浏览器邀请地址为网站根地址加 ?room=房间码。
+默认端口 8080，可配置 PORT 和 LISTEN_HOST。Vercel 的项目根选 web，构建使用 npm run build，输出 dist。web/.env.production 已固定生产 API 地址，npm run build 以及 android/ios/harmony/desktop 脚本都会自动带上；需要临时指向别的服务时用 VITE_API_URL 环境变量覆盖。开发时在 web 执行 npm ci 和 npm run dev。未指定构建期地址时，可在客户端大厅顶栏的「个人与连接设置」填写服务地址。WebSocket 自动从同一地址派生。浏览器邀请地址为网站根地址加 ?room=房间码。
 
 存储端 CORS 允许实际客户端来源、PUT/GET/HEAD、Content-Type、Authorization 和 Range，暴露 ETag、Content-Length、Content-Range、Accept-Ranges。App 端应按真机 WebView 实际 Origin 配置。不要把存储密钥打进客户端。仅本机模拟器可在存储配置中使用 localHTTP。内测使用房间邀请和访客凭据，建房接口默认开放；对公网发布应先限制建房和上传入口。
 
@@ -52,10 +52,10 @@ Railway 的服务镜像包含 FFmpeg。其他部署需要把带 libx264 和 AAC 
 
 | 目标 | 构建 |
 | --- | --- |
-| Android | 在 web 运行 npm run android，再在 android 工程运行 gradlew assembleDebug。正式内测渠道使用 Android Studio 配置自己的发布签名。 |
+| Android | 需要 JDK 21+ 与 Android SDK（ANDROID_HOME）。在 web 运行 npm run android 同步资源，再在 android 工程运行 gradlew assembleDebug。正式内测渠道使用 Android Studio 配置自己的发布签名。 |
 | iOS | 在 Mac 运行 npm run ios，安装 CocoaPods 依赖，使用 Xcode 打开 App.xcworkspace，选择团队，Archive 后上传 TestFlight。 |
 | HarmonyOS | 在 web 运行 npm run harmony，将 dist 内联资源同步到 ArkWeb rawfile，使用 DevEco Studio 打开 harmony 并 assembleHap。真机安装需要配置本项目的调试签名和设备授权。 |
-| Windows | 安装 Rust 与 Tauri 系统依赖，在 web 执行 npm run desktop -- --bundles nsis，生成 setup.exe。 |
+| Windows | 安装 Rust 与 Tauri 系统依赖，在 web 执行 npm run desktop -- --bundles nsis，生成 setup.exe。GNU 工具链链接失败时用 RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-gnullvm。 |
 | macOS | 在 Mac 安装两个架构的 Rust target，执行 npm run desktop -- --target universal-apple-darwin --bundles dmg，外部分发使用 Developer ID 签名和公证。 |
 
 ## 验证
