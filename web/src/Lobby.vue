@@ -356,6 +356,17 @@ watch(
 const mineLoading = ref(false),
   mineError = ref(""),
   mineReload = ref(0);
+// 部署/数据库冷启动偶尔会回 5xx：静默重试一次，再把错误交给界面
+async function accountRooms(signal: AbortSignal) {
+  try {
+    return await accountApi<Recent[]>("account/rooms", undefined, signal);
+  } catch (e) {
+    if (signal.aborted) throw e;
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    if (signal.aborted) throw e;
+    return accountApi<Recent[]>("account/rooms", undefined, signal);
+  }
+}
 watch(
   [service, session, mode, mineReload],
   async (_, __, cleanup) => {
@@ -366,9 +377,7 @@ watch(
     cleanup(() => ctrl.abort());
     mineLoading.value = true;
     try {
-      const cloud = session.value
-        ? await accountApi<Recent[]>("account/rooms", undefined, ctrl.signal)
-        : [];
+      const cloud = session.value ? await accountRooms(ctrl.signal) : [];
       const guests = guestRooms();
       const verified: Recent[] = [];
       for (let i = 0; i < guests.length; i += 100) {
