@@ -1,5 +1,6 @@
 import { abilityAccessCtrl, common, Permissions } from '@kit.AbilityKit';
 import { webview } from '@kit.ArkWeb';
+import { picker } from '@kit.CoreFileKit';
 @Entry
 @Component
 struct Room {
@@ -34,6 +35,19 @@ struct Room {
             // An unavailable permission service leaves capture disabled.
           }
           request.deny();
+        })
+        // <input type="file"> 在 ArkWeb 里需要应用自己拉起文件选择器，否则上传封面/视频没有反应
+        .onShowFileSelector((event) => {
+          const options = new picker.DocumentSelectOptions();
+          options.maxSelectNumber = 1;
+          options.fileSuffixFilters = ['图片|.png,.jpg,.jpeg,.webp', '视频|.mp4,.mkv'];
+          const documentPicker = new picker.DocumentViewPicker(getContext(this));
+          documentPicker.select(options).then((uris: Array<string>) => {
+            event.result.handleFileList(uris ?? []);
+          }).catch(() => {
+            event.result.handleFileList([]);
+          });
+          return true;
         })
         .width('100%')
         .height('100%')
