@@ -13,6 +13,6 @@ WORKDIR /app
 COPY --from=build /yueying .
 COPY --from=livekit /livekit-server /usr/local/bin/livekit-server
 COPY --chmod=755 start-room.sh .
-ENV NATIVE_CLIENT_ORIGINS=http://tauri.localhost,tauri://localhost,https://localhost,capacitor://localhost,https://yueying.localhost
+ENV NATIVE_CLIENT_ORIGINS=http://tauri.localhost,tauri://localhost,https://localhost,capacitor://localhost,https://yueying.localhost,resource://rawfile
 USER nobody
 CMD ["./start-room.sh"]
