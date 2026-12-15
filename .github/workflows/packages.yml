@@ -1,0 +1,184 @@
+name: Package native shells
+
+# Tag push publishes a release; manual runs build artifacts only, or attach
+# them to an existing release when a tag is supplied.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to attach artifacts to (optional)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Read version
+        shell: bash
+        run: echo "VERSION=$(node -p "require('./web/src-tauri/tauri.conf.json').version")" >> "$GITHUB_ENV"
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+      - name: Build Tauri installer
+        working-directory: web
+        run: npm run desktop -- --bundles nsis
+      - name: Stage installer
+        shell: bash
+        run: |
+          mkdir -p dist-artifacts
+          cp web/src-tauri/target/release/bundle/nsis/*-setup.exe "dist-artifacts/Yueying_${VERSION}_x64-setup.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist-artifacts/*.exe
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Read version
+        run: echo "VERSION=$(node -p "require('./web/src-tauri/tauri.conf.json').version")" >> "$GITHUB_ENV"
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+      - name: Build web bundle
+        working-directory: web
+        run: npm run build
+      - name: Sync Capacitor Android
+        working-directory: web
+        run: npx cap sync android
+      - name: Assemble debug APK
+        working-directory: web/android
+        run: ./gradlew assembleDebug --no-daemon --console=plain
+      - name: Stage APK
+        run: |
+          mkdir -p dist-artifacts
+          cp web/android/app/build/outputs/apk/debug/app-debug.apk "dist-artifacts/Yueying_${VERSION}_android-debug.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist-artifacts/*.apk
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+      - name: Build universal DMG (unsigned)
+        working-directory: web
+        run: npm run desktop -- --target universal-apple-darwin --bundles dmg
+      - name: Stage DMG
+        shell: bash
+        run: |
+          mkdir -p dist-artifacts
+          VERSION=$(node -p "require('./web/src-tauri/tauri.conf.json').version")
+          cp web/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg "dist-artifacts/Yueying_${VERSION}_macos-universal.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist-artifacts/*.dmg
+          if-no-files-found: error
+
+  ios:
+    runs-on: macos-latest
+    # An unsigned IPA still proves the project compiles; installing it needs a
+    # signing identity, unless sideloaded through a tool that re-signs.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Read version
+        run: echo "VERSION=$(node -p "require('./web/src-tauri/tauri.conf.json').version")" >> "$GITHUB_ENV"
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+      - name: Build web bundle
+        working-directory: web
+        run: npm run build
+      - name: Sync Capacitor iOS
+        working-directory: web
+        run: npx cap sync ios
+      - name: Archive unsigned app
+        working-directory: web/ios/App
+        run: |
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Release \
+            -sdk iphoneos -archivePath "$PWD/build/Yueying.xcarchive" archive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | tail -30
+      - name: Package IPA
+        working-directory: web/ios/App
+        run: |
+          mkdir -p build/Payload dist-artifacts
+          cp -R build/Yueying.xcarchive/Products/Applications/App.app build/Payload/
+          (cd build && zip -qry "../dist-artifacts/Yueying_${VERSION}_ios-unsigned.ipa" Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios
+          path: web/ios/App/dist-artifacts/*.ipa
+          if-no-files-found: error
+
+  release:
+    needs: [windows, android, macos, ios]
+    if: ${{ always() && (startsWith(github.ref, 'refs/tags/v') || inputs.tag != '') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(find artifacts -type f | sort)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "no artifacts were produced"
+            exit 1
+          fi
+          printf 'uploading %s\n' "${files[@]}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "月映 $TAG" --prerelease \
+              --notes "由 GitHub Actions 自动构建（Windows 未签名、Android debug 签名、macOS 未签名、iOS 未签名）。"
+          fi
+          gh release upload "$TAG" "${files[@]}" --clobber
